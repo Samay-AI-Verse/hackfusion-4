@@ -1,0 +1,160 @@
+import type {
+  AnalyticsOverviewResponse,
+  AttachmentItem,
+  AuditLogItem,
+  CategoryPolicyRecord,
+  DepartmentRecord,
+  GrievanceDetailResponse,
+  GrievanceSummaryItem,
+  HumanApprovalItem,
+  IntakeDraftResponse,
+  NotificationItem,
+  PublicTrackResponse,
+  SLAAlertItem,
+  TokenResponse,
+  UserProfile,
+} from "@/types/api";
+
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1";
+
+export function getStoredToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.sessionStorage.getItem("samadhan_token");
+}
+
+export function setStoredToken(token: string | null): void {
+  if (typeof window === "undefined") return;
+  if (token) {
+    window.sessionStorage.setItem("samadhan_token", token);
+  } else {
+    window.sessionStorage.removeItem("samadhan_token");
+  }
+}
+
+async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const token = getStoredToken();
+  const headers = new Headers(init.headers);
+  if (token) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+  if (!(init.body instanceof FormData) && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers,
+    cache: "no-store",
+  });
+
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => ({ detail: res.statusText }));
+    throw new Error(errBody.detail || `Request failed (${res.status})`);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  login: (email: string, password: string) =>
+    apiFetch<TokenResponse>("/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    }),
+  register: (payload: {
+    email: string;
+    password: string;
+    full_name: string;
+    preferred_language: "en" | "hi" | "mr";
+  }) =>
+    apiFetch<TokenResponse>("/auth/register", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  demoLogin: (demo_persona: "CITIZEN" | "OFFICER_PWD" | "OFFICER_WOMEN" | "ADMIN") =>
+    apiFetch<TokenResponse>("/auth/demo-login", {
+      method: "POST",
+      body: JSON.stringify({ demo_persona }),
+    }),
+  me: () => apiFetch<UserProfile>("/auth/me"),
+
+  listCategories: () => apiFetch<CategoryPolicyRecord[]>("/categories"),
+  updateCategory: (categoryId: string, body: Partial<CategoryPolicyRecord>) =>
+    apiFetch<CategoryPolicyRecord>(`/categories/${categoryId}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  listDepartments: () => apiFetch<DepartmentRecord[]>("/departments"),
+
+  createIntakeDraft: (formData: FormData) =>
+    apiFetch<IntakeDraftResponse>("/grievances/intake-draft", {
+      method: "POST",
+      body: formData,
+    }),
+  uploadAttachment: (formData: FormData) =>
+    apiFetch<AttachmentItem>("/grievances/attachments", {
+      method: "POST",
+      body: formData,
+    }),
+  fetchAttachmentBlobUrl: async (attachmentId: string): Promise<string> => {
+    const token = getStoredToken();
+    const res = await fetch(`${API_BASE}/grievances/attachments/${attachmentId}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      cache: "no-store",
+    });
+    if (!res.ok) throw new Error("Failed to load photo evidence");
+    const blob = await res.blob();
+    return URL.createObjectURL(blob);
+  },
+  submitGrievance: (payload: {
+    draft_id: string;
+    idempotency_key: string;
+    confirmed_category_id?: string;
+    confirmed_taluka?: string;
+    confirmed_locality?: string;
+    confirmed_description?: string;
+  }) =>
+    apiFetch<{ grievance: GrievanceSummaryItem; triage_status: string; langfuse_trace_url: string | null }>(
+      "/grievances",
+      { method: "POST", body: JSON.stringify(payload) }
+    ),
+
+  myGrievances: () => apiFetch<GrievanceSummaryItem[]>("/grievances/my"),
+  listGrievances: (params?: URLSearchParams) =>
+    apiFetch<GrievanceSummaryItem[]>(`/grievances${params ? `?${params.toString()}` : ""}`),
+  getGrievance: (id: string) => apiFetch<GrievanceDetailResponse>(`/grievances/${id}`),
+  trackPublic: (trackingCode: string) =>
+    apiFetch<PublicTrackResponse>(`/grievances/track/${encodeURIComponent(trackingCode)}`),
+  updateStatus: (id: string, body: { new_status: string; resolution_text?: string; notes?: string }) =>
+    apiFetch<GrievanceSummaryItem>(`/grievances/${id}/status`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  reassignGrievance: (id: string, body: { department_id: string; reason: string }) =>
+    apiFetch<GrievanceSummaryItem>(`/grievances/${id}/assign`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  submitFeedback: (id: string, body: { outcome: "CONFIRMED" | "DISPUTED"; comment: string }) =>
+    apiFetch<GrievanceSummaryItem>(`/grievances/${id}/feedback`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  listPendingApprovals: () => apiFetch<HumanApprovalItem[]>("/approvals/pending"),
+  decideApproval: (
+    approvalId: string,
+    body: { decision: "APPROVE" | "REASSIGN" | "ESCALATE"; override_department_id?: string; notes?: string }
+  ) =>
+    apiFetch<{ new_grievance_status: string; triage_status: string }>(`/approvals/${approvalId}/decide`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  listSlaAlerts: () => apiFetch<SLAAlertItem[]>("/sla/alerts"),
+  triggerSlaScan: () => apiFetch<{ alerts_created: number }>("/sla/scan", { method: "POST" }),
+  listNotifications: () => apiFetch<NotificationItem[]>("/notifications"),
+  markNotificationRead: (id: string) =>
+    apiFetch<NotificationItem>(`/notifications/${id}/read`, { method: "PATCH" }),
+  getAnalytics: () => apiFetch<AnalyticsOverviewResponse>("/analytics/overview"),
+  listAuditLogs: () => apiFetch<AuditLogItem[]>("/audit-logs"),
+};

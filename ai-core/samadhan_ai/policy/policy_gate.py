@@ -1,0 +1,116 @@
+"""Deterministic Policy & Safety Gatekeeper using Grievance Category Master as ground truth."""
+
+from __future__ import annotations
+
+from samadhan_ai.config import AICoreSettings
+from samadhan_ai.contracts import (
+    DuplicateCandidate,
+    IntakeExtraction,
+    PolicyDecision,
+)
+from samadhan_ai.ports import CategoryCatalogPort, DepartmentDirectoryPort
+
+
+class PolicyGate:
+    """Enforces Category Master flags, jurisdiction checks, and non-negotiable safety invariants."""
+
+    def __init__(
+        self,
+        catalog: CategoryCatalogPort,
+        departments: DepartmentDirectoryPort,
+        settings: AICoreSettings,
+    ) -> None:
+        self.catalog = catalog
+        self.departments = departments
+        self.settings = settings
+
+    def evaluate(
+        self,
+        extraction: IntakeExtraction,
+        confirmed_category_id: str | None = None,
+        confirmed_taluka: str | None = None,
+        duplicate_candidates: list[DuplicateCandidate] | None = None,
+        rag_degraded: bool = False,
+    ) -> PolicyDecision:
+        target_cat_id = confirmed_category_id or extraction.suggested_category_id
+        cat = self.catalog.get_category(target_cat_id)
+
+        reasons: list[str] = []
+        if cat is None:
+            # Safe fallback to District Coordination Cell (C028) under mandatory human review
+            cat = self.catalog.get_category("C028")
+            if cat is None:
+                raise RuntimeError("Category catalog is missing required fallback category C028")
+            reasons.append(f"UNKNOWN_CATEGORY:{target_cat_id}->FALLBACK_C028")
+
+        dept = self.departments.get_department(cat.responsible_department_id)
+        effective_taluka = (confirmed_taluka or extraction.broad_location_taluka or "").strip()
+
+        jurisdiction_valid = False
+        if dept is not None and effective_taluka:
+            normalized_talukas = {t.lower() for t in dept.jurisdiction_talukas}
+            jurisdiction_valid = effective_taluka.lower() in normalized_talukas
+
+        if not effective_taluka:
+            reasons.append("MISSING_TALUKA_JURISDICTION")
+        elif not jurisdiction_valid:
+            reasons.append(f"UNVERIFIED_JURISDICTION:{effective_taluka}")
+
+        # Mandatory Category Master safety gates (cannot be overridden by LLM or RAG)
+        if cat.sensitive:
+            reasons.append("SENSITIVE_FLAG_TRUE:MANDATORY_HUMAN_REVIEW")
+        if cat.identity_hiding:
+            reasons.append("IDENTITY_HIDING_TRUE:MASK_PII_AND_HUMAN_REVIEW")
+        if not cat.auto_resolution_allowed:
+            reasons.append("AUTO_RESOLUTION_DISABLED_BY_CATEGORY_MASTER")
+
+        if extraction.used_fallback:
+            reasons.append("LLM_FALLBACK_USED:MANUAL_TRIAGE_REQUIRED")
+        if extraction.confidence < self.settings.ai_confidence_threshold:
+            reasons.append(
+                f"LOW_CONFIDENCE:{extraction.confidence:.2f}<{self.settings.ai_confidence_threshold:.2f}"
+            )
+        if extraction.missing_fields:
+            reasons.append(f"MISSING_FIELDS:{','.join(extraction.missing_fields)}")
+        if duplicate_candidates:
+            reasons.append(f"DUPLICATE_CANDIDATES_FOUND:{len(duplicate_candidates)}")
+        if rag_degraded:
+            reasons.append("VECTOR_RAG_UNAVAILABLE:HUMAN_VERIFICATION_RECOMMENDED")
+
+        requires_hitl = bool(reasons)
+        is_routine_auto_eligible = (
+            not requires_hitl
+            and not cat.sensitive
+            and not cat.identity_hiding
+            and cat.auto_resolution_allowed
+        )
+
+        # Sensitive/identity-hiding/HITL cases NEVER auto-close.
+        # Routine high-confidence auto_resolution_allowed=True cases may auto-resolve under AI_SYSTEM
+        # (reversible via citizen DISPUTED feedback).
+        allow_auto_close = is_routine_auto_eligible
+
+        if cat.sensitive or not cat.auto_resolution_allowed:
+            policy_rule = f"{cat.category_id}: {cat.policy_note}"
+        elif requires_hitl:
+            policy_rule = f"{cat.category_id}: Routed to human review gate ({'; '.join(reasons)})"
+        else:
+            policy_rule = f"{cat.category_id}: {cat.policy_note}"
+
+        return PolicyDecision(
+            gate_outcome="AUTO_ROUTE_ALLOWED" if is_routine_auto_eligible else "HUMAN_REVIEW_REQUIRED",
+            requires_hitl=requires_hitl,
+            allow_auto_route=is_routine_auto_eligible,
+            allow_auto_work_order=is_routine_auto_eligible,
+            allow_auto_close=allow_auto_close,
+            sensitive=cat.sensitive,
+            identity_hiding=cat.identity_hiding,
+            mask_identity=cat.identity_hiding,
+            assigned_category_id=cat.category_id,
+            assigned_department_id=cat.responsible_department_id,
+            assigned_assignee=cat.default_assignee,
+            priority=cat.default_priority if cat.sensitive else extraction.urgency,
+            sla_days=cat.sla_days,
+            policy_rule_applied=policy_rule,
+            gate_reasons=reasons,
+        )

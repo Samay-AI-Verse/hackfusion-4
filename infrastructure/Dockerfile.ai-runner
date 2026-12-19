@@ -1,0 +1,30 @@
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    libpq-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /workspace
+
+# Install CPU-only PyTorch first to avoid multi-GB CUDA downloads
+RUN pip install --upgrade pip && \
+    pip install --index-url https://download.pytorch.org/whl/cpu torch
+
+COPY samadhan-setu/ai-core/pyproject.toml /workspace/samadhan-setu/ai-core/pyproject.toml
+COPY samadhan-setu/ai-core/samadhan_ai /workspace/samadhan-setu/ai-core/samadhan_ai
+
+RUN pip install -e "/workspace/samadhan-setu/ai-core[dev]" && \
+    pip install \
+      "sqlalchemy>=2.0.36" \
+      "alembic>=1.14.0" \
+      "psycopg[binary,pool]>=3.2.3" \
+      "pgvector>=0.3.6" \
+      "bcrypt>=4.2.0"
+
+ENV PYTHONPATH=/workspace:/workspace/samadhan-setu:/workspace/samadhan-setu/ai-core
+CMD ["pytest", "samadhan-setu/ai-core/tests", "-v"]

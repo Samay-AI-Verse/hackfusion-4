@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=69.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "samadhan-ai"
+version = "0.1.0"
+description = "SamadhanSetu independent agentic AI grievance redressal core"
+requires-python = ">=3.11"
+dependencies = [
+  "pydantic>=2.9.0",
+  "pydantic-settings>=2.6.0",
+  "langgraph>=0.3.0",
+  "langgraph-checkpoint-postgres>=2.0.10",
+  "langchain-core>=0.3.30",
+  "langchain-groq>=0.2.4",
+  "groq>=0.16.0",
+  "langfuse>=3.0.0",
+  "sentence-transformers>=3.3.0",
+  "psycopg[binary,pool]>=3.2.3",
+  "numpy>=1.26.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.3.0",
+  "pytest-asyncio>=0.24.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["samadhan_ai*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_default_fixture_loop_scope = "function"

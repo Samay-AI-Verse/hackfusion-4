@@ -1,0 +1,149 @@
+# SamadhanSetu
+
+> **Agentic AI Grievance Redressal Platform** — Transforming traditional submit-and-wait civic portals into an autonomous, multilingual, policy-enforced, and fully observable redressal ecosystem.
+
+SamadhanSetu acts like an expert district grievance officer: it understands **Marathi, Hindi, and English** text or voice complaints through a guardrailed multi-turn conversational intake, retrieves historical precedents via **PostgreSQL `pgvector` RAG**, clusters geo-temporal duplicates without silent ticket drops, enforces the **Grievance Category Master** deterministically in Python (`Sensitive` cases are **never** auto-closed), predicts **SLA breach risks**, and executes idempotent backend actions with full **Langfuse observability** and **`AI_SYSTEM` audit logging**.
+
+---
+
+## Architecture Overview
+
+```text
++---------------------------------------------------------------------------------+
+|                   Web Application (`web-dashboard/` — Next.js 15)               |
+|         Citizen Chat Portal  |  Department Officer Workbench  |  Admin View     |
++----------------------------------------+----------------------------------------+
+                                         | REST / JWT (`/api/v1/*`)
+                                         v
++---------------------------------------------------------------------------------+
+|                     FastAPI Backend (`backend/` — Python 3.12)                  |
+|   Auth & RBAC  |  Catalog & Policy  |  Grievance Lifecycle  |  HITL  |  SLA     |
++----------------------------------------+----------------------------------------+
+                                         | Clean Port Interfaces
+                                         v
++---------------------------------------------------------------------------------+
+|                       Independent AI Core (`ai-core/`)                          |
+|  1. Guardrailed Multi-Turn IntakeAgent (`whisper-large-v3` + `gpt-oss-120b`)    |
+|  2. LangGraph 6-Node Triage Workflow + `interrupt()` Human-in-the-Loop Pause    |
+|     rag_case_memory -> duplicate_cluster_check -> policy_gate_agent ->          |
+|     predictive_sla_agent -> [hitl_gate | action_execution]                      |
+|  3. Two-Layer PII Redaction -> Langfuse Cloud Traces                            |
++----------------------------------------+----------------------------------------+
+                                         |
+                                         v
++---------------------------------------------------------------------------------+
+|                   PostgreSQL 16 + `pgvector` (`database/`)                      |
+|    15 Tables (Relational Master/Operational Data + `vector(768)` HNSW Index)    |
++---------------------------------------------------------------------------------+
+```
+
+---
+
+## Core Agentic Capabilities
+
+| # | Capability | Implementation | Execution Model |
+| :--- | :--- | :--- | :--- |
+| **01** | **Guardrailed Conversational Intake** | Multilingual voice/text intake (`whisper-large-v3` + `openai/gpt-oss-120b`), strict civic-scope guardrail (`OUT_OF_SCOPE` refusal), bounded multi-turn clarification, inline `GRV-...` tracking, and citizen confirmation gate | **1 Groq LLM call / turn** (+ optional Whisper STT) |
+| **02** | **Safety & Policy Gatekeeper** | Deterministic `PolicyGate` enforcing Category Master rules (`sensitive`, `identity_hiding`, `auto_resolution_allowed`, `confidence >= 0.80`) | **100% Deterministic Python** (0 LLM calls; sensitive cases **never** auto-close) |
+| **03** | **Case Memory (RAG)** | Local `l3cube-pune/indic-sentence-similarity-sbert` (`768-dim`) + `pgvector` HNSW cosine similarity search + optional precedent synthesis | Local embedding + SQL + **0–1 short LLM call** |
+| **04** | **Duplicate Detection & Clustering** | Cosine similarity (`>= 0.85`) + same `taluka` + `14-day` window; groups related incidents while preserving every citizen's unique tracking code | **100% Deterministic Math** (Zero silent drops) |
+| **05** | **Predictive SLA Intelligence** | Analyzes configured SLA days, historical resolution durations, and backlog to predict breach risk and raise pre-emptive escalation alerts | **100% Deterministic Arithmetic** |
+| **06** | **Autonomous Actions + HITL** | LangGraph `interrupt()` pauses high-risk cases; approved/safe cases execute idempotent department assignment, mock work-orders, simulated notifications, and `AI_SYSTEM` audit logs | **Idempotent Backend Tools** |
+
+---
+
+## Monorepo Structure
+
+```text
+samadhan-setu/
+├── ai-core/            # Independent LangGraph + Groq + Langfuse engine (standalone service on :8001)
+├── backend/            # FastAPI REST API server, RBAC, APScheduler SLA scanner (:8000)
+├── database/           # SQLAlchemy 2.0 schema, Alembic migrations (`pgvector` HNSW), seed runner
+├── web-dashboard/      # Next.js 15 TypeScript web app (Citizen, Officer, and Admin portals, :3000)
+├── infrastructure/     # Docker Compose (`postgres`, `backend`, `web-dashboard`, `ai-runner`) & `.env.example`
+├── scripts/            # PowerShell automation scripts (`init-db.ps1`, `dev.ps1`, `check-all.ps1`)
+└── docs/               # Architecture blueprint, ER diagram, API contracts, and developer guide
+```
+
+> **Note:** The standalone Flutter mobile client (`samadhan-mobile`) is maintained in a separate repository and consumes the same `/api/v1/*` REST APIs.
+
+---
+
+## API Reference
+
+### Main Backend API (`http://localhost:8000/api/v1` · Swagger: `/docs`)
+
+| Domain | Endpoints | Description |
+| :--- | :--- | :--- |
+| **Authentication** | `POST /auth/register`, `POST /auth/login`, `POST /auth/demo-login`, `GET /me` | JWT auth & RBAC (`CITIZEN`, `OFFICER`, `ADMIN`) |
+| **Catalog & Policy** | `GET /categories`, `PATCH /categories/{category_id}`, `GET /departments` | Category Master policies, SLAs, and department directory |
+| **Intake & Attachments** | `POST /grievances/intake-draft`, `POST /grievances/attachments`, `GET /grievances/attachments/{id}`, `POST /grievances` | Guardrailed multi-turn chat intake, raw photo evidence upload (non-AI), and grievance submission |
+| **Tracking & Feedback** | `GET /grievances/my`, `GET /grievances/track/{tracking_code}`, `POST /grievances/{id}/feedback` | Citizen history, public tracker, resolution confirmation or dispute-reopen loop |
+| **Officer Workbench** | `GET /grievances`, `GET /grievances/{id}`, `PATCH /grievances/{id}/assign`, `PATCH /grievances/{id}/status`, `GET /grievances/history/search` | Department queue, assignment, resolution submission, and `pgvector` precedent search |
+| **HITL & Operations** | `GET /approvals/pending`, `POST /approvals/{id}/decide`, `POST /work-orders` | Human-in-the-loop LangGraph checkpoint resume and idempotent mock work-orders |
+| **SLA & Governance** | `GET /sla/alerts`, `POST /sla/scan`, `GET /notifications`, `PATCH /notifications/{id}/read`, `GET /analytics/overview`, `GET /audit-logs` | Predictive SLA alerts, notifications, district analytics, and `AI_SYSTEM` audit logs |
+| **Health** | `GET /health`, `GET /health/ready` | Service liveness and PostgreSQL/`pgvector` readiness checks |
+
+### Standalone AI Core API (`http://localhost:8001` · Swagger: `/docs`)
+
+- `GET /health` — Verifies Groq and Langfuse configuration
+- `POST /api/ai/extract-draft` — Runs `IntakeAgent` (Whisper STT + guardrailed multi-turn draft extraction)
+- `POST /api/ai/triage` — Runs the 6-node LangGraph triage workflow
+- `POST /api/ai/resume` — Resumes paused HITL thread with human decision
+
+---
+
+## Local Setup & Quick Start
+
+### Prerequisites
+- **Docker Desktop** (PostgreSQL 16 + `pgvector`)
+- **Python 3.12+** (`ai-core` and `backend`)
+- **Node.js 20+** (`web-dashboard`)
+
+### 1. Configure Environment Variables
+```powershell
+Copy-Item infrastructure\.env.example infrastructure\.env
+```
+Populate `infrastructure/.env` with:
+- `GROQ_API_KEY`
+- `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, and `LANGFUSE_HOST`
+- `JWT_SECRET_KEY`
+- `ENABLE_DEMO_AUTH=true` *(for local/hackathon demo logins only)*
+
+> If your host machine already runs a local PostgreSQL instance on port `5432`, set `POSTGRES_PORT=5434` (and `@localhost:5434` in `DATABASE_URL` / `SYNC_DATABASE_URL` / `CHECKPOINTER_DATABASE_URL`) in `infrastructure/.env`.
+
+### 2. Initialize Database & Run Full Stack
+```powershell
+# Initialize PostgreSQL + pgvector and apply Alembic migrations
+.\scripts\init-db.ps1
+
+# Start Postgres, FastAPI Backend (:8000), and Next.js Web Dashboard (:3000)
+.\scripts\dev.ps1
+```
+
+### 3. Run Standalone AI Core (`:8001`)
+```powershell
+.\ai-core\.venv\Scripts\python.exe ai-core\main.py
+```
+
+---
+
+## Verification & Testing
+
+```powershell
+# AI Core & Backend integration tests (20 tests)
+.\ai-core\.venv\Scripts\pytest.exe ai-core\tests backend\tests -v
+
+# Web Dashboard typecheck and production build
+npm --prefix web-dashboard run typecheck
+npm --prefix web-dashboard run build
+```
+
+---
+
+## Security & Responsible AI
+
+- **Zero Auto-Closure of Sensitive Cases:** Sensitive or identity-hiding categories (`C010`, `C017`, `C018`, `C026`, `C030`), low AI confidence (`< 0.80`), missing taluka, or degraded RAG deterministically pause at `Pending Human Review`.
+- **Two-Layer PII Redaction:** Personal phone numbers, emails, ID-like strings, and sensitive-case descriptions are scrubbed before traces reach Langfuse.
+- **Evidence Integrity:** Citizen-uploaded photo attachments are stored purely as raw officer evidence and are never analyzed or overstated by AI vision models.
+- **Simulated External Actions:** All department contacts and webhook dispatches remain safely simulated in demo mode (`is_real_contact=false`).

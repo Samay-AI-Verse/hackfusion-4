@@ -1,0 +1,271 @@
+export type Role = "CITIZEN" | "OFFICER" | "ADMIN";
+export type LanguageCode = "en" | "hi" | "mr" | "unknown";
+export type PriorityLevel = "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+export type IntentScope = "NEW_GRIEVANCE" | "CLARIFY_GRIEVANCE" | "TRACK_GRIEVANCE" | "OUT_OF_SCOPE";
+
+export interface UserProfile {
+  id: string;
+  email: string;
+  full_name: string;
+  role: Role;
+  department_id: string | null;
+  preferred_language: string;
+}
+
+export interface TokenResponse {
+  access_token: string;
+  token_type: string;
+  user: UserProfile;
+}
+
+export interface CategoryPolicyRecord {
+  category_id: string;
+  category: string;
+  subcategory: string;
+  responsible_department_id: string;
+  responsible_department: string;
+  default_assignee: string;
+  sla_days: number;
+  sensitive: boolean;
+  identity_hiding: boolean;
+  default_priority: PriorityLevel;
+  auto_resolution_allowed: boolean;
+  policy_note: string;
+}
+
+export interface DepartmentRecord {
+  department_id: string;
+  department_name: string;
+  service_scope: string;
+  jurisdiction_type: string;
+  jurisdiction_talukas: string[];
+  contact_email_demo: string;
+  mock_webhook_id: string;
+  is_real_contact: boolean;
+}
+
+export interface AttachmentItem {
+  id: string;
+  filename: string;
+  content_type: string;
+  file_size_bytes: number;
+  url: string;
+  created_at: string;
+}
+
+export interface ChatMessageItem {
+  role: "citizen" | "assistant";
+  text: string;
+  timestamp?: string | null;
+}
+
+export interface IntakeExtraction {
+  intent_scope: IntentScope;
+  detected_language: LanguageCode;
+  original_text: string;
+  normalized_text_en: string;
+  ai_summary: string;
+  suggested_category_id: string;
+  suggested_category_name: string;
+  suggested_subcategory: string;
+  broad_location_taluka: string | null;
+  broad_location_locality: string | null;
+  urgency: PriorityLevel;
+  sentiment: "CALM" | "CONCERNED" | "URGENT" | "DISTRESSED";
+  confidence: number;
+  missing_fields: string[];
+  confirmation_prompt_localized: string;
+  assistant_reply_localized: string;
+  ready_to_submit: boolean;
+  tracking_code_mentioned?: string | null;
+  used_fallback: boolean;
+}
+
+export interface IntakeDraftResponse {
+  draft_id: string | null;
+  model_used: string;
+  extraction: IntakeExtraction;
+  conversation_history: ChatMessageItem[];
+  turn_number: number;
+  attachments: AttachmentItem[];
+  tracking_preview?: PublicTrackResponse | null;
+  langfuse_trace_id: string | null;
+  langfuse_trace_url: string | null;
+}
+
+export interface GrievanceSummaryItem {
+  id: string;
+  tracking_code: string;
+  category_id: string;
+  department_id: string;
+  assigned_to_label: string | null;
+  broad_location_taluka: string;
+  broad_location_locality: string;
+  status: string;
+  priority: string;
+  sla_days: number;
+  due_at: string;
+  sensitive: boolean;
+  identity_hiding: boolean;
+  ai_confidence: number | null;
+  ai_summary: string | null;
+  sentiment: string | null;
+  policy_gate_reason: string | null;
+  citizen_display_name: string;
+  data_origin: string;
+  created_at: string;
+}
+
+export interface SimilarCaseMatch {
+  grievance_id: string;
+  tracking_code: string;
+  category_id: string;
+  broad_location_taluka: string;
+  broad_location_locality: string;
+  status: string;
+  resolution_text: string | null;
+  resolution_actor: string;
+  citizen_feedback: string;
+  similarity_score: number;
+  submission_date: string;
+}
+
+export interface DuplicateCandidate {
+  grievance_id: string;
+  tracking_code: string;
+  broad_location_taluka: string;
+  broad_location_locality: string;
+  similarity_score: number;
+  days_apart: number;
+  rationale: string;
+}
+
+export interface HumanApprovalItem {
+  id: string;
+  grievance_id: string;
+  tracking_code: string;
+  department_id: string;
+  category_id: string;
+  ai_summary: string | null;
+  sensitive: boolean;
+  identity_hiding: boolean;
+  thread_id: string;
+  reason_code: string;
+  gate_payload: Record<string, unknown>;
+  status: string;
+  reviewer_notes: string | null;
+  created_at: string;
+}
+
+export interface WorkOrderItem {
+  id: string;
+  department_id: string;
+  mock_webhook_id: string;
+  idempotency_key: string;
+  dispatch_status: string;
+  payload: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface StatusHistoryItem {
+  id: string;
+  old_status: string | null;
+  new_status: string;
+  changed_by_actor: string;
+  notes: string | null;
+  created_at: string;
+}
+
+export interface AuditLogItem {
+  id: string;
+  grievance_id: string | null;
+  actor: string;
+  model_name: string | null;
+  confidence: number | null;
+  action_type: string;
+  policy_rule: string | null;
+  affected_record: string;
+  reasoning_summary: string;
+  langfuse_trace_id: string | null;
+  langfuse_trace_url: string | null;
+  created_at: string;
+}
+
+export interface GrievanceDetailResponse {
+  grievance: GrievanceSummaryItem;
+  complaint_text: string;
+  normalized_text_en: string | null;
+  detected_language: string;
+  resolution_text: string | null;
+  resolution_actor: string;
+  citizen_feedback: string;
+  ai_auto_closed: boolean;
+  submission_date: string;
+  resolution_date: string | null;
+  langfuse_trace_url: string | null;
+  similar_cases: SimilarCaseMatch[];
+  duplicate_candidates: DuplicateCandidate[];
+  pending_approval: HumanApprovalItem | null;
+  work_orders: WorkOrderItem[];
+  attachments: AttachmentItem[];
+  status_history: StatusHistoryItem[];
+  audit_logs: AuditLogItem[];
+}
+
+export interface PublicTrackResponse {
+  tracking_code: string;
+  status: string;
+  priority: string;
+  department_id: string;
+  broad_location_taluka: string;
+  sla_days: number;
+  due_at: string;
+  identity_protected: boolean;
+  status_history: StatusHistoryItem[];
+}
+
+export interface SLAAlertItem {
+  id: string;
+  grievance_id: string;
+  tracking_code: string;
+  department_id: string;
+  broad_location_taluka: string;
+  alert_type: string;
+  risk_score: number;
+  recommended_action: string;
+  acknowledged_by: string | null;
+  created_at: string;
+}
+
+export interface NotificationItem {
+  id: string;
+  grievance_id: string;
+  recipient_role: string;
+  channel: string;
+  language: string;
+  message: string;
+  is_read: boolean;
+  created_at: string;
+}
+
+export interface AnalyticsOverviewResponse {
+  total_grievances: number;
+  live_grievances: number;
+  open_grievances: number;
+  pending_hitl_approvals: number;
+  sensitive_cases_total: number;
+  sla_alerts_active: number;
+  ai_auto_routed_count: number;
+  department_workload: {
+    department_id: string;
+    department_name: string;
+    open_count: number;
+    sensitive_count: number;
+    sla_breached_count: number;
+  }[];
+  taluka_hotspots: {
+    taluka: string;
+    total_count: number;
+    open_count: number;
+  }[];
+}

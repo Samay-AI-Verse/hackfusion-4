@@ -1,0 +1,33 @@
+# Environment & Secrets
+.env
+*.env.local
+infrastructure/.env
+
+# Editor / IDE
+.vscode/
+.idea/
+*.iml
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+*.db
+*.sqlite*
+
+# Node / Next.js
+node_modules/
+.next/
+dist/
+build/
+tsconfig.tsbuildinfo
+next-env.d.ts
+
+# Uploads, Logs & OS
+uploads/
+*.log
+.DS_Store
+Thumbs.db

@@ -1,0 +1,92 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: samadhan-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-samadhan}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-samadhan_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-samadhan_setu}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - samadhan_pgdata:/var/lib/postgresql/data
+      - ./init-pgvector.sql:/docker-entrypoint-initdb.d/01-init-pgvector.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-samadhan} -d ${POSTGRES_DB:-samadhan_setu}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  backend:
+    build:
+      context: ../..
+      dockerfile: samadhan-setu/backend/Dockerfile
+    container_name: samadhan-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-samadhan}:${POSTGRES_PASSWORD:-samadhan_dev_password}@postgres:5432/${POSTGRES_DB:-samadhan_setu}
+      SYNC_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-samadhan}:${POSTGRES_PASSWORD:-samadhan_dev_password}@postgres:5432/${POSTGRES_DB:-samadhan_setu}
+      CHECKPOINTER_DATABASE_URL: postgresql://${POSTGRES_USER:-samadhan}:${POSTGRES_PASSWORD:-samadhan_dev_password}@postgres:5432/${POSTGRES_DB:-samadhan_setu}
+      PYTHONPATH: /workspace:/workspace/samadhan-setu:/workspace/samadhan-setu/backend:/workspace/samadhan-setu/ai-core
+      HF_HOME: /root/.cache/huggingface
+    ports:
+      - "8000:8000"
+    volumes:
+      - samadhan_hf_cache:/root/.cache/huggingface
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health')\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  web-dashboard:
+    build:
+      context: ../..
+      dockerfile: samadhan-setu/web-dashboard/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000/api/v1}
+        NEXT_PUBLIC_ENABLE_DEMO_AUTH: ${NEXT_PUBLIC_ENABLE_DEMO_AUTH:-false}
+    container_name: samadhan-web
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+
+  ai-runner:
+    build:
+      context: ../..
+      dockerfile: samadhan-setu/infrastructure/Dockerfile.ai-runner
+    container_name: samadhan-ai-runner
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-samadhan}:${POSTGRES_PASSWORD:-samadhan_dev_password}@postgres:5432/${POSTGRES_DB:-samadhan_setu}
+      SYNC_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-samadhan}:${POSTGRES_PASSWORD:-samadhan_dev_password}@postgres:5432/${POSTGRES_DB:-samadhan_setu}
+      CHECKPOINTER_DATABASE_URL: postgresql://${POSTGRES_USER:-samadhan}:${POSTGRES_PASSWORD:-samadhan_dev_password}@postgres:5432/${POSTGRES_DB:-samadhan_setu}
+      PYTHONPATH: /workspace:/workspace/samadhan-setu:/workspace/samadhan-setu/ai-core
+      HF_HOME: /root/.cache/huggingface
+    volumes:
+      - ../../Data:/workspace/Data
+      - ../../samadhan-setu/database:/workspace/samadhan-setu/database
+      - ../../samadhan-setu/ai-core:/workspace/samadhan-setu/ai-core
+      - samadhan_hf_cache:/root/.cache/huggingface
+    profiles: ["tools"]
+
+volumes:
+  samadhan_pgdata:
+  samadhan_hf_cache:

@@ -1,0 +1,45 @@
+"""Configuration for SamadhanSetu AI Core with externalized tunable evaluation thresholds."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_INFRA_ENV = Path(__file__).resolve().parents[2] / "infrastructure" / ".env"
+
+
+class AICoreSettings(BaseSettings):
+    """Independent settings for AI Core; zero dependencies on backend settings."""
+
+    model_config = SettingsConfigDict(
+        env_file=(str(_INFRA_ENV), ".env"),
+        extra="ignore",
+    )
+
+    # Groq LLM + Whisper STT
+    groq_api_key: str = ""
+    groq_llm_model: str = "openai/gpt-oss-120b"
+    groq_stt_model: str = "whisper-large-v3"
+    llm_temperature: float = 0.1
+    llm_max_retries: int = 2
+
+    # Local Multilingual Embeddings (Groq does not host text embedding models)
+    embedding_model: str = "l3cube-pune/indic-sentence-similarity-sbert"
+    embedding_dim: int = 768
+
+    # Configurable, uncalibrated initial evaluation thresholds (tuned during Day 4 eval)
+    ai_confidence_threshold: float = 0.80
+    rag_min_similarity: float = 0.75
+    rag_top_k: int = 5
+    duplicate_similarity_threshold: float = 0.85
+    duplicate_time_window_days: int = 14
+
+    # Langfuse Observability
+    langfuse_public_key: str = ""
+    langfuse_secret_key: str = ""
+    langfuse_host: str = "https://cloud.langfuse.com"
+    langfuse_project_id: str = ""
+
+    # Persistence for LangGraph PostgresSaver (optional in standalone unit tests)
+    checkpointer_database_url: str = ""
