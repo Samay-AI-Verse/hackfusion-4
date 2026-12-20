@@ -562,9 +562,9 @@ def test_water_subtypes_adaptive_flow_location_photo_decline_summary_and_multili
     assert "Evidence: Not provided" in summary_msg
     assert "nanded taluka" not in summary_msg.lower()
 
-    # Correction of issue subtype + taluka
+    # Correction of issue subtype + taluka with area
     s7 = agent.extract_draft(
-        IntakeDraftInput(raw_text="Actually not stopped, it is dirty water in Biloli", turn_number=7, previous_extraction=s6),
+        IntakeDraftInput(raw_text="Actually not stopped, it is dirty water near Biloli bus stand", turn_number=7, previous_extraction=s6),
         categories=catalog,
     ).extraction
     assert s7.correction_detected is True
@@ -593,3 +593,196 @@ def test_water_subtypes_adaptive_flow_location_photo_decline_summary_and_multili
     assert mr_turn.response_style == "mr"
     assert mr_turn.suggested_category_id == "C005"
     assert mr_turn.issue_subtype == "dirty_water"
+
+
+def test_second_round_audit_location_category_consistency_rejection_and_identity() -> None:
+    from samadhan_ai.config import AICoreSettings
+    from samadhan_ai.contracts import IntakeDraftInput
+    from samadhan_ai.nodes.intake_node import IntakeAgent
+    from samadhan_ai.observability.langfuse_setup import LangfuseManager
+    from tests.fakes import CsvCategoryCatalog
+
+    catalog = CsvCategoryCatalog().list_categories()
+    agent = IntakeAgent(
+        settings=AICoreSettings(groq_api_key="", langfuse_public_key="", langfuse_secret_key=""),
+        langfuse=LangfuseManager(AICoreSettings()),
+    )
+
+    # Turn 1: Detailed location + duration, ambiguous "no water supply"
+    t1 = agent.extract_draft(
+        IntakeDraftInput(
+            raw_text="There is no water supply in Nanded Airport Road, Sangvi. We have not received water for 5 days."
+        ),
+        categories=catalog,
+    ).extraction
+    assert t1.citizen_provided_location == "Nanded Airport Road, Sangvi"
+    assert t1.broad_location_taluka == "Nanded"
+    assert t1.broad_location_locality == "Airport Road, Sangvi"
+    assert t1.duration_text == "5 days"
+    assert t1.ready_to_submit is False
+    assert "household" not in t1.assistant_reply_localized.lower()
+
+    # Turn 2: Complete stoppage -> acknowledges outage & preserves detailed location
+    t2 = agent.extract_draft(
+        IntakeDraftInput(
+            raw_text="Completely stopped. No water is coming at all.",
+            turn_number=2,
+            previous_extraction=t1,
+        ),
+        categories=catalog,
+    ).extraction
+    assert t2.suggested_category_id == "C004"
+    assert t2.suggested_category_name == "Water Supply"
+    assert t2.issue_subtype == "complete_water_outage"
+    assert t2.suggested_subcategory == "Complete water supply outage"
+    assert t2.citizen_provided_location == "Nanded Airport Road, Sangvi"
+    assert t2.duration_text == "5 days"
+    assert "complete water outage" in t2.assistant_reply_localized.lower()
+    assert "household" in t2.assistant_reply_localized.lower()
+
+    # Turn 3: Households affected
+    t3 = agent.extract_draft(
+        IntakeDraftInput(
+            raw_text="It is affecting our entire street. Around 20 families are facing this issue.",
+            turn_number=3,
+            previous_extraction=t2,
+        ),
+        categories=catalog,
+    ).extraction
+    assert t3.affected_scope is not None and "20 families" in t3.affected_scope.lower()
+    assert t3.citizen_provided_location == "Nanded Airport Road, Sangvi"
+
+    # Turn 4: Decline photo
+    t4 = agent.extract_draft(
+        IntakeDraftInput(
+            raw_text="I don't have any photo right now.",
+            turn_number=4,
+            previous_extraction=t3,
+        ),
+        categories=catalog,
+    ).extraction
+    assert t4.evidence_status == "unavailable"
+    assert t4.citizen_provided_location == "Nanded Airport Road, Sangvi"
+
+    # Turn 5: Summary check — no "Water Supply -> Irregular water supply" conflict, full location preserved
+    t5 = agent.extract_draft(
+        IntakeDraftInput(
+            raw_text="Please show me the complete complaint details.",
+            turn_number=5,
+            previous_extraction=t4,
+        ),
+        categories=catalog,
+    ).extraction
+    summary = t5.assistant_reply_localized
+    assert "Category: Water Supply\n" in summary
+    assert "Water Supply -> Irregular water supply" not in summary
+    assert "Issue: Complete water supply outage" in summary
+    assert "Location: Nanded Airport Road, Sangvi" in summary
+    assert "Duration: 5 days" in summary
+    assert "20 families" in summary
+    assert "Evidence: Not provided" in summary
+
+    # Turn 6: Assistant identity question does not overwrite slots
+    t6 = agent.extract_draft(
+        IntakeDraftInput(
+            raw_text="aapka nam kya he",
+            turn_number=6,
+            previous_extraction=t5,
+        ),
+        categories=catalog,
+    ).extraction
+    assert t6.intent_scope == "OUT_OF_SCOPE"
+    assert "samadhansetu" in t6.assistant_reply_localized.lower()
+    assert t6.citizen_provided_location == "Nanded Airport Road, Sangvi"
+    assert t6.duration_text == "5 days"
+
+    # Turn 7: Rejection using "No" + inline corrections preserves duration, impact & evidence
+    t7 = agent.extract_draft(
+        IntakeDraftInput(
+            raw_text="No. The location is specifically Nanded Airport Road, Sangvi, not just Nanded. Also, this is a complete water outage, not irregular water supply.",
+            turn_number=7,
+            previous_extraction=t5,
+        ),
+        categories=catalog,
+    ).extraction
+    assert t7.draft_stage == "READY_FOR_REVIEW"
+    assert t7.issue_subtype == "complete_water_outage"
+    assert t7.citizen_provided_location == "Nanded Airport Road, Sangvi"
+    assert t7.duration_text == "5 days"
+    assert t7.affected_scope is not None and "20 families" in t7.affected_scope.lower()
+    assert t7.evidence_status == "unavailable"
+    assert "not submitted" in t7.assistant_reply_localized.lower()
+    assert "Location: Nanded Airport Road, Sangvi" in t7.assistant_reply_localized
+    assert "grv-" not in t7.assistant_reply_localized.lower()
+
+    # Turn 8: Declining households ("don't know how many families") progresses cleanly
+    unk_impact = agent.extract_draft(
+        IntakeDraftInput(
+            raw_text="I don't know how many families are affected",
+            turn_number=3,
+            previous_extraction=t2,
+        ),
+        categories=catalog,
+    ).extraction
+    assert unk_impact.affected_scope == "Not specified"
+    assert unk_impact.ready_to_submit is True
+
+
+def test_hinglish_vague_road_under_construction_and_natural_replies() -> None:
+    from samadhan_ai.config import AICoreSettings
+    from samadhan_ai.contracts import IntakeDraftInput
+    from samadhan_ai.nodes.intake_node import IntakeAgent
+    from samadhan_ai.observability.langfuse_setup import LangfuseManager
+    from tests.fakes import CsvCategoryCatalog
+
+    catalog = CsvCategoryCatalog().list_categories()
+    agent = IntakeAgent(
+        settings=AICoreSettings(groq_api_key="", langfuse_public_key="", langfuse_secret_key=""),
+        langfuse=LangfuseManager(AICoreSettings()),
+    )
+
+    # Turn 1: Vague problem in Hinglish must ask WHAT the issue is before asking taluka
+    r1 = agent.extract_draft(
+        IntakeDraftInput(raw_text="hamree gali me ek probelm he"),
+        categories=catalog,
+    ).extraction
+    assert r1.response_style == "hinglish"
+    assert r1.ready_to_submit is False
+    assert "problem" in r1.assistant_reply_localized.lower()
+
+    # Turn 2: Under-construction road in Hinglish maps silently to C001 without leaking taxonomy names
+    r2 = agent.extract_draft(
+        IntakeDraftInput(
+            raw_text="bhot sari road bani nai he abhii tak kam under contrucation me hii aane jane koo probelm aa rahii he bro",
+            turn_number=2,
+            previous_extraction=r1,
+        ),
+        categories=catalog,
+    ).extraction
+    assert r2.suggested_category_id == "C001"
+    assert r2.issue_subtype == "under_construction_road"
+    assert "roads and infrastructure" not in r2.assistant_reply_localized.lower()
+
+    # Turn 3: Place names stay in Hinglish and preserve Sangvi alongside Airport Road
+    r3 = agent.extract_draft(
+        IntakeDraftInput(
+            raw_text="nanded airport road nanded sangvi",
+            turn_number=3,
+            previous_extraction=r2,
+        ),
+        categories=catalog,
+    ).extraction
+    assert r3.response_style == "hinglish"
+    assert r3.broad_location_taluka == "Nanded"
+    assert r3.broad_location_locality is not None and "sangvi" in r3.broad_location_locality.lower()
+    assert r3.citizen_provided_location is not None and "sangvi" in r3.citizen_provided_location.lower()
+    assert "roads and infrastructure" not in r3.assistant_reply_localized.lower()
+    assert r3.ready_to_submit is True
+
+    # Bare city ("Nanded") without area asks for exact street/area inside Nanded
+    bare_city = agent.extract_draft(
+        IntakeDraftInput(raw_text="Water pipe broken in Nanded"),
+        categories=catalog,
+    ).extraction
+    assert bare_city.ready_to_submit is False
+    assert "broad_location_locality" in bare_city.missing_fields

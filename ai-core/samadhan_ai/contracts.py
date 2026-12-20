@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 LanguageCode = Literal["en", "hi", "mr", "unknown"]
 ResponseStyle = Literal["en", "hi", "mr", "hinglish", "marathi_roman"]
@@ -74,15 +74,15 @@ class IntakeDraftInput(BaseModel):
 class IntakeExtraction(BaseModel):
     intent_scope: IntentScope = "NEW_GRIEVANCE"
     draft_stage: DraftStage = "COLLECTING"
-    detected_language: LanguageCode
+    detected_language: LanguageCode = "en"
     response_style: ResponseStyle = "en"
-    original_text: str
-    normalized_text_en: str
-    ai_summary: str
+    original_text: str = ""
+    normalized_text_en: str = ""
+    ai_summary: str = ""
     problem_understanding_summary: str = ""
-    suggested_category_id: str
-    suggested_category_name: str
-    suggested_subcategory: str
+    suggested_category_id: str = "C028"
+    suggested_category_name: str = "District Coordination"
+    suggested_subcategory: str = ""
     issue_subtype: str | None = None
     broad_location_taluka: str | None = None
     broad_location_locality: str | None = None
@@ -91,9 +91,9 @@ class IntakeExtraction(BaseModel):
     affected_scope: str | None = None
     nearby_landmark: str | None = None
     evidence_status: Literal["not_checked", "attached", "unavailable"] = "not_checked"
-    urgency: PriorityLevel
-    sentiment: SentimentLevel
-    confidence: float = Field(ge=0.0, le=1.0)
+    urgency: PriorityLevel = "MEDIUM"
+    sentiment: SentimentLevel = "CONCERNED"
+    confidence: float = Field(default=0.0, ge=0.0, le=1.0)
     missing_fields: list[str] = Field(default_factory=list)
     needs_essential_clarification: bool = False
     clarifying_question: str | None = None
@@ -102,11 +102,32 @@ class IntakeExtraction(BaseModel):
     additional_issues: list[str] = Field(default_factory=list)
     safety_advisory: str | None = None
     unmatched_category_flag: bool = False
-    confirmation_prompt_localized: str
+    confirmation_prompt_localized: str = ""
     assistant_reply_localized: str = ""
     ready_to_submit: bool = True
     tracking_code_mentioned: str | None = None
     used_fallback: bool = False
+
+    @field_validator("missing_fields", "additional_issues", mode="before")
+    @classmethod
+    def _coerce_null_lists(cls, v: Any) -> list[str]:
+        if v is None:
+            return []
+        out: list[str] = []
+        for item in v:
+            if isinstance(item, str):
+                out.append(item)
+            elif isinstance(item, dict):
+                label = " ".join(
+                    str(item[k]).strip()
+                    for k in ("suggested_subcategory", "category_name", "details", "category_id")
+                    if item.get(k)
+                ).strip()
+                if label:
+                    out.append(label)
+            else:
+                out.append(str(item))
+        return out
 
 
 IntakeDraftInput.model_rebuild()
