@@ -72,6 +72,7 @@ export default function LoginPage() {
           <div>
             <label className="block text-sm font-medium text-slate-700">Email</label>
             <input
+              suppressHydrationWarning
               type="email"
               required
               value={email}
@@ -82,6 +83,7 @@ export default function LoginPage() {
           <div>
             <label className="block text-sm font-medium text-slate-700">Password</label>
             <input
+              suppressHydrationWarning
               type="password"
               required
               value={password}
@@ -90,6 +92,7 @@ export default function LoginPage() {
             />
           </div>
           <button
+            suppressHydrationWarning
             type="submit"
             disabled={submitting}
             className="w-full rounded-lg bg-slate-900 py-2.5 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
@@ -112,6 +115,7 @@ export default function LoginPage() {
             </p>
             <div className="mt-2 grid grid-cols-2 gap-2">
               <button
+                suppressHydrationWarning
                 type="button"
                 disabled={submitting}
                 onClick={() => handleDemo("CITIZEN")}
@@ -120,6 +124,7 @@ export default function LoginPage() {
                 Demo Citizen
               </button>
               <button
+                suppressHydrationWarning
                 type="button"
                 disabled={submitting}
                 onClick={() => handleDemo("OFFICER_PWD")}
@@ -128,6 +133,7 @@ export default function LoginPage() {
                 Officer (D001 PWD)
               </button>
               <button
+                suppressHydrationWarning
                 type="button"
                 disabled={submitting}
                 onClick={() => handleDemo("OFFICER_WOMEN")}
@@ -136,6 +142,7 @@ export default function LoginPage() {
                 Officer (D017 Women)
               </button>
               <button
+                suppressHydrationWarning
                 type="button"
                 disabled={submitting}
                 onClick={() => handleDemo("ADMIN")}

@@ -8,10 +8,13 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 LanguageCode = Literal["en", "hi", "mr", "unknown"]
+ResponseStyle = Literal["en", "hi", "mr", "hinglish", "marathi_roman"]
+LanguageMode = Literal["auto", "locked"]
 PriorityLevel = Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"]
 SentimentLevel = Literal["CALM", "CONCERNED", "URGENT", "DISTRESSED"]
 GateOutcome = Literal["AUTO_ROUTE_ALLOWED", "HUMAN_REVIEW_REQUIRED"]
-IntentScope = Literal["NEW_GRIEVANCE", "CLARIFY_GRIEVANCE", "TRACK_GRIEVANCE", "OUT_OF_SCOPE"]
+IntentScope = Literal["NEW_GRIEVANCE", "CLARIFY_GRIEVANCE", "TRACK_GRIEVANCE", "CANCEL_GRIEVANCE", "OUT_OF_SCOPE"]
+DraftStage = Literal["COLLECTING", "CLARIFYING", "READY_FOR_REVIEW", "CONFIRMED", "CANCELLED", "TRACKING", "OUT_OF_SCOPE"]
 
 
 class ChatTurn(BaseModel):
@@ -60,31 +63,53 @@ class IntakeDraftInput(BaseModel):
     audio_filename: str | None = None
     audio_mime_type: str | None = None
     language_hint: LanguageCode | None = None
+    language_mode: LanguageMode = "auto"
     trace_session_id: str | None = None
     conversation_history: list[ChatTurn] = Field(default_factory=list)
     turn_number: int = Field(default=1, ge=1)
+    has_image_attachment: bool = False
+    previous_extraction: IntakeExtraction | None = None
 
 
 class IntakeExtraction(BaseModel):
     intent_scope: IntentScope = "NEW_GRIEVANCE"
+    draft_stage: DraftStage = "COLLECTING"
     detected_language: LanguageCode
+    response_style: ResponseStyle = "en"
     original_text: str
     normalized_text_en: str
     ai_summary: str
+    problem_understanding_summary: str = ""
     suggested_category_id: str
     suggested_category_name: str
     suggested_subcategory: str
+    issue_subtype: str | None = None
     broad_location_taluka: str | None = None
     broad_location_locality: str | None = None
+    citizen_provided_location: str | None = None
+    duration_text: str | None = None
+    affected_scope: str | None = None
+    nearby_landmark: str | None = None
+    evidence_status: Literal["not_checked", "attached", "unavailable"] = "not_checked"
     urgency: PriorityLevel
     sentiment: SentimentLevel
     confidence: float = Field(ge=0.0, le=1.0)
     missing_fields: list[str] = Field(default_factory=list)
+    needs_essential_clarification: bool = False
+    clarifying_question: str | None = None
+    correction_detected: bool = False
+    contradiction_needs_clarification: bool = False
+    additional_issues: list[str] = Field(default_factory=list)
+    safety_advisory: str | None = None
+    unmatched_category_flag: bool = False
     confirmation_prompt_localized: str
     assistant_reply_localized: str = ""
     ready_to_submit: bool = True
     tracking_code_mentioned: str | None = None
     used_fallback: bool = False
+
+
+IntakeDraftInput.model_rebuild()
 
 
 class IntakeDraftOutput(BaseModel):
