@@ -52,6 +52,7 @@ export default function RegisterPage() {
           <div>
             <label className="block text-sm font-medium text-slate-700">Full Name</label>
             <input
+              suppressHydrationWarning
               required
               minLength={2}
               value={fullName}
@@ -62,6 +63,7 @@ export default function RegisterPage() {
           <div>
             <label className="block text-sm font-medium text-slate-700">Email</label>
             <input
+              suppressHydrationWarning
               type="email"
               required
               value={email}
@@ -72,6 +74,7 @@ export default function RegisterPage() {
           <div>
             <label className="block text-sm font-medium text-slate-700">Password (min 8 chars)</label>
             <input
+              suppressHydrationWarning
               type="password"
               required
               minLength={8}
@@ -83,6 +86,7 @@ export default function RegisterPage() {
           <div>
             <label className="block text-sm font-medium text-slate-700">Preferred Language</label>
             <select
+              suppressHydrationWarning
               value={lang}
               onChange={(e) => setLang(e.target.value as "en" | "hi" | "mr")}
               className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -93,6 +97,7 @@ export default function RegisterPage() {
             </select>
           </div>
           <button
+            suppressHydrationWarning
             type="submit"
             disabled={loading}
             className="w-full rounded-lg bg-slate-900 py-2.5 text-sm font-medium text-white hover:bg-slate-800"

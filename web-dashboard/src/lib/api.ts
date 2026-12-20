@@ -49,7 +49,13 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
 
   if (!res.ok) {
     const errBody = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(errBody.detail || `Request failed (${res.status})`);
+    const rawDetail = errBody?.detail;
+    const message = Array.isArray(rawDetail)
+      ? rawDetail.map((d: { msg?: string }) => d?.msg || JSON.stringify(d)).join("; ")
+      : typeof rawDetail === "string"
+        ? rawDetail
+        : res.statusText;
+    throw new Error(message || `Request failed (${res.status})`);
   }
   return res.json() as Promise<T>;
 }
@@ -89,6 +95,11 @@ export const api = {
     apiFetch<IntakeDraftResponse>("/grievances/intake-draft", {
       method: "POST",
       body: formData,
+    }),
+  getActiveDraft: () => apiFetch<IntakeDraftResponse | null>("/grievances/drafts/active"),
+  cancelDraft: (draftId: string) =>
+    apiFetch<{ status: string; draft_id: string }>(`/grievances/drafts/${draftId}/cancel`, {
+      method: "POST",
     }),
   uploadAttachment: (formData: FormData) =>
     apiFetch<AttachmentItem>("/grievances/attachments", {

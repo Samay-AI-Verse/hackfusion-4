@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { Bot, CheckCircle2, ExternalLink, ImagePlus, RotateCcw, Send, ShieldAlert, User } from "lucide-react";
+import { Bot, CheckCircle2, ExternalLink, ImagePlus, RotateCcw, Send, ShieldAlert, Trash2, User } from "lucide-react";
 import { api } from "@/lib/api";
 import { AppShell } from "@/components/AppShell";
 import { AttachmentGallery } from "@/components/AttachmentGallery";
@@ -19,14 +19,20 @@ interface ChatMessage {
   trackingPreview?: PublicTrackResponse | null;
 }
 
-const WELCOME_MSG =
-  "नमस्कार! मी SamadhanSetu जिल्हा तक्रार सहाय्यक आहे. कृपया तुमची नागरी तक्रार मराठी, हिंदी किंवा इंग्रजीमध्ये टाइप करा, आवाज रेकॉर्ड करा, किंवा GRV-... ट्रॅकिंग कोड पाठवा.";
+type UILangPref = "auto" | "en" | "hi" | "mr";
+
+const WELCOME_MESSAGES: Record<UILangPref, string> = {
+  auto: "Hello / नमस्कार / नमस्ते! I am your SamadhanSetu Grievance Assistant. Describe your civic issue in Marathi, Hindi, Hinglish, or English (text or voice), or share a GRV-... tracking code.",
+  mr: "नमस्कार! मी SamadhanSetu जिल्हा तक्रार सहाय्यक आहे. कृपया तुमची नागरी तक्रार मराठीमध्ये टाइप करा किंवा आवाज रेकॉर्ड करा.",
+  hi: "नमस्ते! मैं SamadhanSetu जिला शिकायत सहायक हूँ। कृपया अपनी नागरिक शिकायत हिंदी में लिखें या आवाज़ रिकॉर्ड करें।",
+  en: "Hello! I am your SamadhanSetu District Grievance Assistant. Please describe your civic issue in English or share a GRV-... tracking code.",
+};
 
 const SAMPLE_CHIPS = [
   { label: "मराठी (रस्ता खड्डे)", lang: "mr" as const, text: "भोकर बस स्टँडसमोर रस्त्यावर मोठे खड्डे पडले आहेत, कृपया दुरुस्ती करा." },
-  { label: "Incomplete (Multi-Turn)", lang: "mr" as const, text: "आमच्या भागात ३ दिवसांपासून पाणी येत नाही." },
+  { label: "Hinglish (Water Supply)", lang: "auto" as const, text: "in nanded airport road sangvi water supply ki problem hai, 5 din se pani nahi aaya" },
   { label: "Sensitive (Marathi)", lang: "mr" as const, text: "वजिराबाद, नांदेड येथे संध्याकाळी महिलांची छेडछाड होत आहे. कृपया माझी ओळख गुप्त ठेवा." },
-  { label: "Off-topic Test", lang: "en" as const, text: "Write Python code and tell me a joke" },
+  { label: "Off-topic Test", lang: "auto" as const, text: "Write Python code and tell me a joke" },
 ];
 
 export default function CitizenSubmitPage() {
@@ -34,7 +40,7 @@ export default function CitizenSubmitPage() {
   const categoriesQ = useQuery({ queryKey: ["categories"], queryFn: api.listCategories });
   const photoInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [uiLang, setUiLang] = useState<"en" | "hi" | "mr">("mr");
+  const [uiLang, setUiLang] = useState<UILangPref>("auto");
   const [complaintText, setComplaintText] = useState("");
   const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
   const [pendingPhoto, setPendingPhoto] = useState<File | null>(null);
@@ -42,7 +48,7 @@ export default function CitizenSubmitPage() {
   const [draft, setDraft] = useState<IntakeDraftResponse | null>(null);
   const [forceShowGate, setForceShowGate] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([
-    { id: "welcome", sender: "assistant", text: WELCOME_MSG },
+    { id: "welcome", sender: "assistant", text: WELCOME_MESSAGES.auto },
   ]);
 
   const [confirmedCatId, setConfirmedCatId] = useState("");
@@ -52,9 +58,70 @@ export default function CitizenSubmitPage() {
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const t = UI_STRINGS[uiLang];
+  const [recoverableDraft, setRecoverableDraft] = useState<IntakeDraftResponse | null>(null);
+  const t = UI_STRINGS[uiLang === "auto" ? "en" : uiLang];
 
-  const handleResetChat = () => {
+  useEffect(() => {
+    let active = true;
+    api
+      .getActiveDraft()
+      .then((found) => {
+        if (active && found?.draft_id) {
+          setRecoverableDraft(found);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const applyDraftState = (res: IntakeDraftResponse) => {
+    setDraft(res);
+    setConfirmedCatId(res.extraction.suggested_category_id);
+    setConfirmedTaluka(
+      res.extraction.broad_location_taluka && res.extraction.broad_location_taluka !== "Unspecified"
+        ? res.extraction.broad_location_taluka
+        : ""
+    );
+    setConfirmedLocality(res.extraction.broad_location_locality || "");
+    setConfirmedDesc(res.extraction.original_text);
+    setAttachments(res.attachments || []);
+    setForceShowGate(Boolean(res.extraction.ready_to_submit));
+  };
+
+  const handleResumeRecoverableDraft = () => {
+    if (!recoverableDraft) return;
+    applyDraftState(recoverableDraft);
+    const restoredMessages: ChatMessage[] = (recoverableDraft.conversation_history || []).map((item, idx) => ({
+      id: `resumed-${idx}`,
+      sender: item.role,
+      text: item.text,
+    }));
+    setMessages([
+      { id: "welcome", sender: "assistant", text: WELCOME_MESSAGES[uiLang] },
+      ...restoredMessages,
+    ]);
+    setRecoverableDraft(null);
+  };
+
+  const handleDiscardDraft = async (targetDraftId: string, clearChat: boolean) => {
+    setError(null);
+    setLoading(true);
+    try {
+      await api.cancelDraft(targetDraftId);
+      setRecoverableDraft(null);
+      if (clearChat) {
+        handleResetChat();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to cancel draft.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleResetChat = (nextLang: UILangPref = uiLang) => {
     setDraft(null);
     setForceShowGate(false);
     setAttachments([]);
@@ -62,7 +129,7 @@ export default function CitizenSubmitPage() {
     setAudioBlob(null);
     setComplaintText("");
     setError(null);
-    setMessages([{ id: "welcome", sender: "assistant", text: WELCOME_MSG }]);
+    setMessages([{ id: "welcome", sender: "assistant", text: WELCOME_MESSAGES[nextLang] }]);
   };
 
   const uploadPhotoToDraft = async (file: File, targetDraftId: string) => {
@@ -98,11 +165,13 @@ export default function CitizenSubmitPage() {
 
   const handleExtractDraft = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!complaintText.trim() && !audioBlob) return;
+    if (!complaintText.trim() && !audioBlob && !pendingPhoto) return;
     setError(null);
     setLoading(true);
 
-    const userMsgText = complaintText.trim() || "Voice grievance recording attached";
+    const userMsgText =
+      complaintText.trim() ||
+      (audioBlob ? "Voice grievance recording attached" : `Photo evidence attached (${pendingPhoto?.name || "image"})`);
     setMessages((prev) => [
       ...prev,
       { id: `u-${Date.now()}`, sender: "citizen", text: userMsgText },
@@ -111,26 +180,47 @@ export default function CitizenSubmitPage() {
     try {
       const fd = new FormData();
       if (complaintText.trim()) fd.append("text", complaintText.trim());
-      fd.append("language_hint", uiLang);
+      fd.append("language_mode", uiLang === "auto" ? "auto" : "locked");
+      if (uiLang !== "auto") fd.append("language_hint", uiLang);
       if (draft?.draft_id) fd.append("draft_id", draft.draft_id);
       if (audioBlob) fd.append("audio_file", audioBlob, "complaint.webm");
+      if (pendingPhoto) fd.append("image_file", pendingPhoto, pendingPhoto.name);
 
       const res = await api.createIntakeDraft(fd);
       const isOffTopic = res.extraction.intent_scope === "OUT_OF_SCOPE";
       const isTrack = res.extraction.intent_scope === "TRACK_GRIEVANCE";
+      const isCancelled = res.extraction.intent_scope === "CANCEL_GRIEVANCE";
 
-      if (!isOffTopic && !isTrack && res.draft_id) {
+      if (res.submitted_grievance) {
+        router.push(`/citizen/grievances/${res.submitted_grievance.grievance.id}`);
+        return;
+      }
+
+      setRecoverableDraft(null);
+      if (pendingPhoto) {
+        setPendingPhoto(null);
+      }
+
+      if (isCancelled) {
+        setDraft(null);
+        setForceShowGate(false);
+        setAttachments([]);
+        setConfirmedCatId("");
+        setConfirmedTaluka("");
+        setConfirmedLocality("");
+        setConfirmedDesc("");
+      } else if (!isOffTopic && !isTrack && res.draft_id) {
         setDraft(res);
         setConfirmedCatId(res.extraction.suggested_category_id);
-        setConfirmedTaluka(res.extraction.broad_location_taluka || "");
+        setConfirmedTaluka(
+          res.extraction.broad_location_taluka && res.extraction.broad_location_taluka !== "Unspecified"
+            ? res.extraction.broad_location_taluka
+            : ""
+        );
         setConfirmedLocality(res.extraction.broad_location_locality || "");
         setConfirmedDesc(res.extraction.original_text);
         if (res.attachments && res.attachments.length > 0) {
           setAttachments(res.attachments);
-        }
-        if (pendingPhoto) {
-          await uploadPhotoToDraft(pendingPhoto, res.draft_id);
-          setPendingPhoto(null);
         }
       }
 
@@ -198,16 +288,23 @@ export default function CitizenSubmitPage() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={handleResetChat}
+              onClick={() => handleResetChat()}
               className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
             >
               <RotateCcw className="h-3.5 w-3.5" /> New Chat
             </button>
             <select
               value={uiLang}
-              onChange={(e) => setUiLang(e.target.value as "en" | "hi" | "mr")}
+              onChange={(e) => {
+                const next = e.target.value as UILangPref;
+                setUiLang(next);
+                if (!draft && messages.length === 1 && messages[0].id === "welcome") {
+                  setMessages([{ id: "welcome", sender: "assistant", text: WELCOME_MESSAGES[next] }]);
+                }
+              }}
               className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium"
             >
+              <option value="auto">Auto (MR / HI / Hinglish / EN)</option>
               <option value="mr">मराठी (MR)</option>
               <option value="hi">हिन्दी (HI)</option>
               <option value="en">English (EN)</option>
@@ -230,6 +327,35 @@ export default function CitizenSubmitPage() {
             </button>
           ))}
         </div>
+
+        {recoverableDraft && !draft && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+            <div>
+              <p className="font-semibold">Unfinished Grievance Draft Found (Turn {recoverableDraft.turn_number})</p>
+              <p className="text-xs text-amber-900">
+                {(recoverableDraft.extraction.ai_summary || recoverableDraft.extraction.original_text).slice(0, 120)}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleResumeRecoverableDraft}
+                disabled={loading}
+                className="rounded-lg bg-amber-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-800 disabled:opacity-50"
+              >
+                Resume Draft
+              </button>
+              <button
+                type="button"
+                onClick={() => recoverableDraft.draft_id && handleDiscardDraft(recoverableDraft.draft_id, false)}
+                disabled={loading}
+                className="rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+              >
+                Discard
+              </button>
+            </div>
+          </div>
+        )}
 
         {error && (
           <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
@@ -258,7 +384,7 @@ export default function CitizenSubmitPage() {
                         : "border border-slate-200 bg-slate-50 text-slate-800"
                   }`}
                 >
-                  <div>{m.text}</div>
+                  <div className="whitespace-pre-line">{m.text}</div>
                   {m.trackingPreview && (
                     <div className="rounded-lg border border-slate-200 bg-white p-2.5 text-xs text-slate-700">
                       <div className="font-mono font-bold text-slate-900">{m.trackingPreview.tracking_code}</div>
@@ -328,6 +454,26 @@ export default function CitizenSubmitPage() {
               </div>
 
               <div className="flex items-center gap-2">
+                {draft?.draft_id && (
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => draft.draft_id && handleDiscardDraft(draft.draft_id, true)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-rose-300 px-3 py-2 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Cancel Draft
+                  </button>
+                )}
+                {draft?.draft_id && draft.extraction.needs_essential_clarification && !loading && (
+                  <button
+                    type="button"
+                    onClick={() => setComplaintText("skip")}
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                  >
+                    Skip Clarification
+                  </button>
+                )}
                 {draft?.draft_id && !draft.extraction.ready_to_submit && !forceShowGate && (
                   <button
                     type="button"
@@ -339,7 +485,7 @@ export default function CitizenSubmitPage() {
                 )}
                 <button
                   type="submit"
-                  disabled={loading || (!complaintText.trim() && !audioBlob)}
+                  disabled={loading || (!complaintText.trim() && !audioBlob && !pendingPhoto)}
                   className="inline-flex items-center gap-2 rounded-lg bg-blue-900 px-5 py-2 text-sm font-medium text-white hover:bg-blue-800 disabled:opacity-50"
                 >
                   <Send className="h-4 w-4" />
@@ -375,9 +521,57 @@ export default function CitizenSubmitPage() {
               </div>
             </div>
 
+            {draft.extraction.safety_advisory && (
+              <div className="mt-3 rounded-lg border border-rose-300 bg-rose-50 p-3 text-xs font-medium text-rose-900">
+                {draft.extraction.safety_advisory}
+              </div>
+            )}
+
+            {draft.extraction.additional_issues && draft.extraction.additional_issues.length > 0 && (
+              <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-xs text-blue-900">
+                Multiple issues detected: Primary grievance will be filed first; you can submit{" "}
+                <strong>{draft.extraction.additional_issues.join(", ")}</strong> in a separate ticket right after.
+              </div>
+            )}
+
+            {draft.extraction.unmatched_category_flag && (
+              <div className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+                Unclear or uncategorized issue (low confidence {(draft.extraction.confidence * 100).toFixed(0)}%): an officer will review and verify routing if needed.
+              </div>
+            )}
+
             {draft.extraction.missing_fields.length > 0 && (
               <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
                 Missing details detected: <strong>{draft.extraction.missing_fields.join(", ")}</strong>. Please complete below before submitting.
+              </div>
+            )}
+
+            {(draft.extraction.suggested_subcategory || draft.extraction.duration_text || draft.extraction.affected_scope) && (
+              <div className="mt-3 flex flex-wrap gap-2 text-xs text-slate-700">
+                <span className="rounded-md bg-slate-100 px-2.5 py-1">
+                  <strong>Issue:</strong> {draft.extraction.suggested_subcategory}
+                </span>
+                {draft.extraction.citizen_provided_location && (
+                  <span className="rounded-md bg-slate-100 px-2.5 py-1">
+                    <strong>Location:</strong> {draft.extraction.citizen_provided_location}
+                  </span>
+                )}
+                {draft.extraction.duration_text && (
+                  <span className="rounded-md bg-slate-100 px-2.5 py-1">
+                    <strong>Duration:</strong> {draft.extraction.duration_text}
+                  </span>
+                )}
+                {draft.extraction.affected_scope && (
+                  <span className="rounded-md bg-slate-100 px-2.5 py-1">
+                    <strong>Impact:</strong> {draft.extraction.affected_scope}
+                  </span>
+                )}
+                <span className="rounded-md bg-slate-100 px-2.5 py-1">
+                  <strong>Evidence:</strong>{" "}
+                  {attachments.length > 0 || draft.extraction.evidence_status === "attached"
+                    ? "Attached"
+                    : "Not provided"}
+                </span>
               </div>
             )}
 
