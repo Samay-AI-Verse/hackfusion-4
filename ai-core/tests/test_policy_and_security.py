@@ -201,3 +201,395 @@ def test_intake_guardrail_blocks_off_topic_and_supports_multiturn() -> None:
     assert turn2.extraction.broad_location_taluka == "Bhokar"
     assert "Water pipeline leakage" in turn2.extraction.original_text
     assert "Bhokar" in turn2.extraction.original_text
+
+
+def test_phase1_no_turn_cap_hinglish_preservation_and_yes_no_confirmation() -> None:
+    from samadhan_ai.config import AICoreSettings
+    from samadhan_ai.contracts import ChatTurn, IntakeDraftInput
+    from samadhan_ai.nodes.intake_node import IntakeAgent
+    from samadhan_ai.observability.langfuse_setup import LangfuseManager
+    from tests.fakes import CsvCategoryCatalog
+
+    catalog = CsvCategoryCatalog().list_categories()
+    agent = IntakeAgent(
+        settings=AICoreSettings(groq_api_key="", langfuse_public_key="", langfuse_secret_key=""),
+        langfuse=LangfuseManager(AICoreSettings()),
+    )
+
+    # 1. turn_number >= 4 must NEVER force ready_to_submit when taluka is still missing
+    turn5_incomplete = agent.extract_draft(
+        IntakeDraftInput(raw_text="Water problem in our street", turn_number=5),
+        categories=catalog,
+    )
+    assert turn5_incomplete.extraction.ready_to_submit is False
+    assert turn5_incomplete.extraction.draft_stage == "CLARIFYING"
+    assert "broad_location_taluka" in turn5_incomplete.extraction.missing_fields
+
+    # 2. Screenshot Hinglish water scenario: keeps Hinglish style and clarifies nature before ready_to_submit
+    hinglish_turn = agent.extract_draft(
+        IntakeDraftInput(
+            raw_text="in nanded airport road sangvi water suppy kii problm he and 5 din see pani nai aaya he",
+            language_mode="auto",
+        ),
+        categories=catalog,
+    )
+    assert hinglish_turn.extraction.response_style == "hinglish"
+    assert hinglish_turn.extraction.broad_location_taluka == "Nanded"
+    assert hinglish_turn.extraction.ready_to_submit is False
+    assert hinglish_turn.extraction.needs_essential_clarification is True
+    assert hinglish_turn.extraction.draft_stage == "CLARIFYING"
+    # Reply stays in Roman Hinglish (no abrupt Devanagari switch)
+    assert not any("\u0900" <= ch <= "\u097f" for ch in hinglish_turn.extraction.assistant_reply_localized)
+
+    # 3. Answering water clarification preserves previous_extraction slots and reaches READY_FOR_REVIEW
+    clarified = agent.extract_draft(
+        IntakeDraftInput(
+            raw_text="paani poori tarah band hai",
+            conversation_history=[
+                ChatTurn(role="citizen", text=hinglish_turn.extraction.original_text),
+                ChatTurn(role="assistant", text=hinglish_turn.extraction.assistant_reply_localized),
+            ],
+            turn_number=2,
+            previous_extraction=hinglish_turn.extraction,
+        ),
+        categories=catalog,
+    )
+    assert clarified.extraction.broad_location_taluka == "Nanded"
+    assert clarified.extraction.ready_to_submit is True
+    assert clarified.extraction.draft_stage == "READY_FOR_REVIEW"
+
+    # 4. Negative 'No' reply enters CLARIFYING edit state rather than reprocessing as a new complaint
+    edit_turn = agent.extract_draft(
+        IntakeDraftInput(
+            raw_text="No",
+            turn_number=3,
+            previous_extraction=clarified.extraction,
+        ),
+        categories=catalog,
+    )
+    assert edit_turn.extraction.draft_stage == "CLARIFYING"
+    assert edit_turn.extraction.ready_to_submit is False
+    assert edit_turn.extraction.broad_location_taluka == "Nanded"
+
+    # 5. Affirmative 'Yes' reply transitions cleanly to CONFIRMED without altering complaint slots
+    confirm_turn = agent.extract_draft(
+        IntakeDraftInput(
+            raw_text="Yes",
+            turn_number=4,
+            previous_extraction=clarified.extraction,
+        ),
+        categories=catalog,
+    )
+    assert confirm_turn.extraction.draft_stage == "CONFIRMED"
+    assert confirm_turn.extraction.ready_to_submit is True
+    assert confirm_turn.extraction.broad_location_taluka == "Nanded"
+
+    # 6. Locked language preference overrides Hinglish auto-detection
+    locked_mr = agent.extract_draft(
+        IntakeDraftInput(
+            raw_text="water problem hai Nanded mein",
+            language_hint="mr",
+            language_mode="locked",
+        ),
+        categories=catalog,
+    )
+    assert locked_mr.extraction.response_style == "mr"
+    assert locked_mr.extraction.detected_language == "mr"
+
+
+def test_phase2_corrections_contradictions_multi_issue_skip_and_targeted_emergency() -> None:
+    from samadhan_ai.config import AICoreSettings
+    from samadhan_ai.contracts import IntakeDraftInput
+    from samadhan_ai.nodes.intake_node import IntakeAgent
+    from samadhan_ai.observability.langfuse_setup import LangfuseManager
+    from tests.fakes import CsvCategoryCatalog
+
+    catalog = CsvCategoryCatalog().list_categories()
+    agent = IntakeAgent(
+        settings=AICoreSettings(groq_api_key="", langfuse_public_key="", langfuse_secret_key=""),
+        langfuse=LangfuseManager(AICoreSettings()),
+    )
+
+    # 1. User correction ("Not Bhokar, it is Biloli") replaces old taluka instead of keeping first one
+    t1 = agent.extract_draft(
+        IntakeDraftInput(raw_text="Big potholes on main road in Bhokar"),
+        categories=catalog,
+    )
+    assert t1.extraction.broad_location_taluka == "Bhokar"
+
+    t2 = agent.extract_draft(
+        IntakeDraftInput(
+            raw_text="Sorry, not Bhokar, it is Biloli near bus stand",
+            turn_number=2,
+            previous_extraction=t1.extraction,
+        ),
+        categories=catalog,
+    )
+    assert t2.extraction.correction_detected is True
+    assert t2.extraction.broad_location_taluka == "Biloli"
+
+    # 2. Ambiguous contradiction within one message pauses for clarification
+    contradiction = agent.extract_draft(
+        IntakeDraftInput(raw_text="Potholes in Bhokar or maybe Biloli main road"),
+        categories=catalog,
+    )
+    assert contradiction.extraction.contradiction_needs_clarification is True
+    assert contradiction.extraction.ready_to_submit is False
+
+    # 3. Multiple issues in one message preserved in additional_issues
+    multi = agent.extract_draft(
+        IntakeDraftInput(raw_text="There is no water supply completely stopped and large potholes on road in Nanded"),
+        categories=catalog,
+    )
+    assert len(multi.extraction.additional_issues) >= 1
+
+    # 4. Skip optional clarification proceeds smoothly
+    w1 = agent.extract_draft(
+        IntakeDraftInput(raw_text="Water problem in Degloor"),
+        categories=catalog,
+    )
+    assert w1.extraction.needs_essential_clarification is True
+    w2 = agent.extract_draft(
+        IntakeDraftInput(raw_text="skip", turn_number=2, previous_extraction=w1.extraction),
+        categories=catalog,
+    )
+    assert w2.extraction.ready_to_submit is True
+
+    # 5. Targeted emergency guidance (electrical hazard gets 1912/112, NOT 181/1098; routine gets None)
+    elec = agent.extract_draft(
+        IntakeDraftInput(raw_text="Exposed live electric wire sparking on road in Nanded"),
+        categories=catalog,
+    )
+    assert elec.extraction.suggested_category_id == "C010"
+    assert elec.extraction.safety_advisory is not None
+    assert "1912" in elec.extraction.safety_advisory
+    assert "1098" not in elec.extraction.safety_advisory
+
+    women = agent.extract_draft(
+        IntakeDraftInput(raw_text="Women harassment near college road in Nanded"),
+        categories=catalog,
+    )
+    assert women.extraction.suggested_category_id == "C017"
+    assert women.extraction.safety_advisory is not None
+    assert "181" in women.extraction.safety_advisory
+    assert "1912" not in women.extraction.safety_advisory
+
+    routine = agent.extract_draft(
+        IntakeDraftInput(raw_text="Large potholes on main road in Bhokar"),
+        categories=catalog,
+    )
+    assert routine.extraction.safety_advisory is None
+
+
+def test_phase3_image_only_cancel_unknown_location_and_unmatched_category() -> None:
+    from samadhan_ai.config import AICoreSettings
+    from samadhan_ai.contracts import IntakeDraftInput
+    from samadhan_ai.nodes.intake_node import IntakeAgent
+    from samadhan_ai.observability.langfuse_setup import LangfuseManager
+    from samadhan_ai.policy.policy_gate import PolicyGate
+    from tests.fakes import CsvCategoryCatalog, CsvDepartmentDirectory
+
+    catalog_port = CsvCategoryCatalog()
+    catalog = catalog_port.list_categories()
+    gate = PolicyGate(catalog=catalog_port, departments=CsvDepartmentDirectory(), settings=AICoreSettings())
+    agent = IntakeAgent(
+        settings=AICoreSettings(groq_api_key=""),
+        langfuse=LangfuseManager(AICoreSettings()),
+    )
+
+    # 1. Image-only intake requests written description/location without claiming vision understanding
+    img_only = agent.extract_draft(
+        IntakeDraftInput(raw_text="", has_image_attachment=True),
+        categories=catalog,
+    )
+    assert img_only.extraction.ready_to_submit is False
+    assert img_only.extraction.draft_stage == "COLLECTING"
+    assert "detailed_description" in img_only.extraction.missing_fields
+    assert "broad_location_taluka" in img_only.extraction.missing_fields
+    assert "i see" not in img_only.extraction.assistant_reply_localized.lower()
+
+    # 2. Explicit cancellation works both standalone and while READY_FOR_REVIEW
+    cancelled = agent.extract_draft(
+        IntakeDraftInput(raw_text="cancel my complaint"),
+        categories=catalog,
+    )
+    assert cancelled.extraction.intent_scope == "CANCEL_GRIEVANCE"
+    assert cancelled.extraction.draft_stage == "CANCELLED"
+    assert cancelled.extraction.ready_to_submit is False
+
+    ready_prev = agent.extract_draft(
+        IntakeDraftInput(raw_text="Big potholes on main road in Bhokar"),
+        categories=catalog,
+    ).extraction
+    cancel_from_ready = agent.extract_draft(
+        IntakeDraftInput(raw_text="cancel", turn_number=2, previous_extraction=ready_prev),
+        categories=catalog,
+    )
+    assert cancel_from_ready.extraction.intent_scope == "CANCEL_GRIEVANCE"
+    assert cancel_from_ready.extraction.draft_stage == "CANCELLED"
+
+    # 3. Unknown taluka ("I don't know which taluka") populates "Unspecified" while keeping missing_fields for PolicyGate
+    unknown_loc = agent.extract_draft(
+        IntakeDraftInput(raw_text="Broken street lights sparking outside school, I don't know which taluka"),
+        categories=catalog,
+    )
+    assert unknown_loc.extraction.broad_location_taluka == "Unspecified"
+    assert "broad_location_taluka" in unknown_loc.extraction.missing_fields
+    pol_unknown = gate.evaluate(unknown_loc.extraction)
+    assert pol_unknown.requires_hitl is True
+    assert pol_unknown.gate_outcome == "HUMAN_REVIEW_REQUIRED"
+
+    # 4. Unmatched category sets unmatched_category_flag=True and caps confidence <= 0.55
+    unmatched = agent.extract_draft(
+        IntakeDraftInput(raw_text="Strange issue near xyz colony in Nanded outside listed departments"),
+        categories=catalog,
+    )
+    assert unmatched.extraction.suggested_category_id == "C028"
+    assert unmatched.extraction.unmatched_category_flag is True
+    assert unmatched.extraction.confidence <= 0.55
+    pol_unmatched = gate.evaluate(unmatched.extraction)
+    assert pol_unmatched.requires_hitl is True
+    assert pol_unmatched.gate_outcome == "HUMAN_REVIEW_REQUIRED"
+
+
+def test_water_subtypes_adaptive_flow_location_photo_decline_summary_and_multilingual() -> None:
+    from samadhan_ai.config import AICoreSettings
+    from samadhan_ai.contracts import IntakeDraftInput
+    from samadhan_ai.nodes.intake_node import IntakeAgent
+    from samadhan_ai.observability.langfuse_setup import LangfuseManager
+    from tests.fakes import CsvCategoryCatalog
+
+    catalog = CsvCategoryCatalog().list_categories()
+    agent = IntakeAgent(
+        settings=AICoreSettings(groq_api_key="", langfuse_public_key="", langfuse_secret_key=""),
+        langfuse=LangfuseManager(AICoreSettings()),
+    )
+
+    # 1-5: Distinct water subtypes (complete outage, irregular, low pressure, dirty, leakage)
+    outage = agent.extract_draft(
+        IntakeDraftInput(raw_text="Completely stopped. No water is coming at all in Nanded Airport Road, Sangvi for 5 days"),
+        categories=catalog,
+    ).extraction
+    assert outage.suggested_category_id == "C004"
+    assert outage.issue_subtype == "complete_water_outage"
+    assert outage.suggested_subcategory == "Complete water supply outage"
+    assert outage.duration_text == "5 days"
+    assert "nanded taluka" not in outage.assistant_reply_localized.lower()
+
+    irregular = agent.extract_draft(
+        IntakeDraftInput(raw_text="Irregular water supply coming only once in 4 days in Bhokar"),
+        categories=catalog,
+    ).extraction
+    assert irregular.suggested_category_id == "C004"
+    assert irregular.issue_subtype == "irregular_water_supply"
+    assert irregular.suggested_subcategory == "Irregular water supply"
+
+    low_p = agent.extract_draft(
+        IntakeDraftInput(raw_text="Low water pressure since 3 days in Degloor main colony"),
+        categories=catalog,
+    ).extraction
+    assert low_p.suggested_category_id == "C004"
+    assert low_p.issue_subtype == "low_water_pressure"
+    assert low_p.suggested_subcategory == "Low water pressure"
+
+    dirty = agent.extract_draft(
+        IntakeDraftInput(raw_text="Dirty and muddy water coming from tap for 2 days in Biloli"),
+        categories=catalog,
+    ).extraction
+    assert dirty.suggested_category_id == "C005"
+    assert dirty.issue_subtype == "dirty_water"
+    assert dirty.suggested_subcategory == "Dirty / contaminated water"
+
+    leak = agent.extract_draft(
+        IntakeDraftInput(raw_text="Water leakage from street valve for 2 days in Kandhar"),
+        categories=catalog,
+    ).extraction
+    assert leak.suggested_category_id == "C003"
+    assert leak.issue_subtype == "water_leakage"
+    assert leak.suggested_subcategory == "Water leakage"
+
+    # 6-11: Realistic multi-turn conversation (no apologies, no Nanded taluka invention,
+    # duration -> households -> photo decline -> full summary -> correction -> confirmation)
+    s1 = agent.extract_draft(
+        IntakeDraftInput(raw_text="Water supply issue in Nanded Airport Road, Sangvi"),
+        categories=catalog,
+    ).extraction
+    assert s1.ready_to_submit is False
+    assert "sorry" not in s1.assistant_reply_localized.lower()
+    assert "nanded taluka" not in s1.assistant_reply_localized.lower()
+
+    s2 = agent.extract_draft(
+        IntakeDraftInput(raw_text="Completely stopped. No water is coming at all.", turn_number=2, previous_extraction=s1),
+        categories=catalog,
+    ).extraction
+    assert s2.issue_subtype == "complete_water_outage"
+    assert s2.suggested_subcategory == "Complete water supply outage"
+    assert s2.ready_to_submit is False  # Missing duration
+    assert "sorry" not in s2.assistant_reply_localized.lower()
+
+    s3 = agent.extract_draft(
+        IntakeDraftInput(raw_text="From 5 days", turn_number=3, previous_extraction=s2),
+        categories=catalog,
+    ).extraction
+    assert s3.duration_text == "5 days"
+    assert s3.ready_to_submit is True
+    assert "sorry" not in s3.assistant_reply_localized.lower()
+
+    s4 = agent.extract_draft(
+        IntakeDraftInput(raw_text="Around 20 families on my street", turn_number=4, previous_extraction=s3),
+        categories=catalog,
+    ).extraction
+    assert s4.affected_scope is not None and "20 families" in s4.affected_scope.lower()
+    assert "sorry" not in s4.assistant_reply_localized.lower()
+
+    s5 = agent.extract_draft(
+        IntakeDraftInput(raw_text="I don't have any photo right now.", turn_number=5, previous_extraction=s4),
+        categories=catalog,
+    ).extraction
+    assert s5.evidence_status == "unavailable"
+    assert "optional" in s5.assistant_reply_localized.lower()
+    assert "category:" not in s5.assistant_reply_localized.lower()  # Did not dump summary on photo decline
+
+    s6 = agent.extract_draft(
+        IntakeDraftInput(raw_text="Please show complete complaint details", turn_number=6, previous_extraction=s5),
+        categories=catalog,
+    ).extraction
+    summary_msg = s6.assistant_reply_localized
+    assert "Category: Water Supply" in summary_msg
+    assert "Issue: Complete water supply outage" in summary_msg
+    assert "Duration: 5 days" in summary_msg
+    assert "20 families" in summary_msg
+    assert "Evidence: Not provided" in summary_msg
+    assert "nanded taluka" not in summary_msg.lower()
+
+    # Correction of issue subtype + taluka
+    s7 = agent.extract_draft(
+        IntakeDraftInput(raw_text="Actually not stopped, it is dirty water in Biloli", turn_number=7, previous_extraction=s6),
+        categories=catalog,
+    ).extraction
+    assert s7.correction_detected is True
+    assert s7.suggested_category_id == "C005"
+    assert s7.issue_subtype == "dirty_water"
+    assert s7.broad_location_taluka == "Biloli"
+
+    s8 = agent.extract_draft(
+        IntakeDraftInput(raw_text="Yes", turn_number=8, previous_extraction=s7),
+        categories=catalog,
+    ).extraction
+    assert s8.draft_stage == "CONFIRMED"
+
+    # 12: Hindi & Marathi intake preserve language cleanly
+    hi_turn = agent.extract_draft(
+        IntakeDraftInput(raw_text="नांदेड में 4 दिन से पानी पूरी तरह बंद है"),
+        categories=catalog,
+    ).extraction
+    assert hi_turn.response_style == "hi"
+    assert hi_turn.issue_subtype == "complete_water_outage"
+
+    mr_turn = agent.extract_draft(
+        IntakeDraftInput(raw_text="भोकर येथे ३ दिवसांपासून गढूळ पाणी येत आहे"),
+        categories=catalog,
+    ).extraction
+    assert mr_turn.response_style == "mr"
+    assert mr_turn.suggested_category_id == "C005"
+    assert mr_turn.issue_subtype == "dirty_water"
