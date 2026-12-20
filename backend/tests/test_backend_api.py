@@ -429,3 +429,232 @@ def test_multiturn_chat_guardrail_and_photo_evidence_flow(client, tmp_path, monk
     assert dl.status_code == 200
     assert dl.content == png_bytes
 
+
+def test_phase1_chat_confirmation_and_hinglish_preservation(client, monkeypatch) -> None:
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "groq_api_key", "")
+
+    citizen_token = client.post(
+        "/api/v1/auth/demo-login", json={"demo_persona": "CITIZEN"}
+    ).json()["access_token"]
+
+    # Turn 1: Hinglish water report in Nanded -> asks water nature clarification, keeps Hinglish
+    t1 = client.post(
+        "/api/v1/grievances/intake-draft",
+        data={
+            "text": "in nanded airport road sangvi water suppy kii problm he and 5 din see pani nai aaya he",
+            "language_mode": "auto",
+        },
+        headers=_auth_headers(citizen_token),
+    )
+    assert t1.status_code == 200
+    b1 = t1.json()
+    draft_id = b1["draft_id"]
+    assert b1["extraction"]["response_style"] == "hinglish"
+    assert b1["extraction"]["ready_to_submit"] is False
+    assert b1["extraction"]["draft_stage"] == "CLARIFYING"
+
+    # Turn 2: Citizen answers "poori tarah band hai" -> READY_FOR_REVIEW, preserves Nanded
+    t2 = client.post(
+        "/api/v1/grievances/intake-draft",
+        data={"draft_id": draft_id, "text": "paani poori tarah band hai"},
+        headers=_auth_headers(citizen_token),
+    )
+    assert t2.status_code == 200
+    b2 = t2.json()
+    assert b2["extraction"]["ready_to_submit"] is True
+    assert b2["extraction"]["draft_stage"] == "READY_FOR_REVIEW"
+    assert b2["extraction"]["broad_location_taluka"] == "Nanded"
+
+    # Turn 3: Citizen replies "No" -> transitions back to CLARIFYING without submitting
+    t3 = client.post(
+        "/api/v1/grievances/intake-draft",
+        data={"draft_id": draft_id, "text": "No"},
+        headers=_auth_headers(citizen_token),
+    )
+    assert t3.status_code == 200
+    assert t3.json()["extraction"]["draft_stage"] == "CLARIFYING"
+    assert t3.json()["submitted_grievance"] is None
+
+    # Turn 4: Provide locality/extra note -> returns to READY_FOR_REVIEW
+    t4 = client.post(
+        "/api/v1/grievances/intake-draft",
+        data={"draft_id": draft_id, "text": "Airport Road Sangvi, water completely stopped"},
+        headers=_auth_headers(citizen_token),
+    )
+    assert t4.status_code == 200
+    assert t4.json()["extraction"]["draft_stage"] == "READY_FOR_REVIEW"
+
+    # Turn 5: Citizen types "Yes" -> authoritative backend submission creates grievance
+    t5 = client.post(
+        "/api/v1/grievances/intake-draft",
+        data={"draft_id": draft_id, "text": "Yes"},
+        headers=_auth_headers(citizen_token),
+    )
+    assert t5.status_code == 200
+    b5 = t5.json()
+    assert b5["extraction"]["draft_stage"] == "CONFIRMED"
+    assert b5["submitted_grievance"] is not None
+    assert b5["submitted_grievance"]["grievance"]["tracking_code"].startswith("GRV-LIVE-")
+
+
+def test_phase3_image_only_draft_recovery_and_cancellation(client, monkeypatch) -> None:
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "groq_api_key", "")
+
+    citizen_token = client.post(
+        "/api/v1/auth/demo-login", json={"demo_persona": "CITIZEN"}
+    ).json()["access_token"]
+
+    # 1. Image-only intake saves PNG attachment and asks for description/location
+    png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01"
+    img_res = client.post(
+        "/api/v1/grievances/intake-draft",
+        files={"image_file": ("site.png", png_bytes, "image/png")},
+        headers=_auth_headers(citizen_token),
+    )
+    assert img_res.status_code == 200
+    img_body = img_res.json()
+    draft_id = img_body["draft_id"]
+    assert draft_id is not None
+    assert len(img_body["attachments"]) == 1
+    assert img_body["extraction"]["ready_to_submit"] is False
+    assert img_body["extraction"]["draft_stage"] == "COLLECTING"
+
+    # 2. Interrupted draft recovery returns the active unfinished draft
+    active_res = client.get("/api/v1/grievances/drafts/active", headers=_auth_headers(citizen_token))
+    assert active_res.status_code == 200
+    assert active_res.json()["draft_id"] == draft_id
+    assert len(active_res.json()["attachments"]) == 1
+
+    # 3. Cancel via chat cancels the active draft cleanly
+    cancel_chat = client.post(
+        "/api/v1/grievances/intake-draft",
+        data={"draft_id": draft_id, "text": "cancel my complaint"},
+        headers=_auth_headers(citizen_token),
+    )
+    assert cancel_chat.status_code == 200
+    assert cancel_chat.json()["extraction"]["intent_scope"] == "CANCEL_GRIEVANCE"
+    assert cancel_chat.json()["draft_id"] is None
+
+    # No active draft remains after cancellation
+    after_cancel = client.get("/api/v1/grievances/drafts/active", headers=_auth_headers(citizen_token))
+    assert after_cancel.status_code == 200
+    assert after_cancel.json() is None
+
+    # 4. Explicit POST /drafts/{draft_id}/cancel endpoint works as well
+    new_draft = client.post(
+        "/api/v1/grievances/intake-draft",
+        data={"text": "Potholes in Bhokar main road"},
+        headers=_auth_headers(citizen_token),
+    ).json()["draft_id"]
+    cancel_btn = client.post(
+        f"/api/v1/grievances/drafts/{new_draft}/cancel",
+        headers=_auth_headers(citizen_token),
+    )
+    assert cancel_btn.status_code == 200
+    assert cancel_btn.json()["status"] == "CANCELLED"
+    after_btn = client.get("/api/v1/grievances/drafts/active", headers=_auth_headers(citizen_token))
+    assert after_btn.status_code == 200
+    assert after_btn.json() is None
+
+
+def test_water_complaint_e2e_subtype_duration_households_photo_decline_summary_confirm(
+    client, monkeypatch
+) -> None:
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "groq_api_key", "")
+
+    citizen_token = client.post(
+        "/api/v1/auth/demo-login", json={"demo_persona": "CITIZEN"}
+    ).json()["access_token"]
+
+    # Turn 1: Water complaint with Airport Road, Sangvi, Nanded
+    r1 = client.post(
+        "/api/v1/grievances/intake-draft",
+        data={"text": "Water supply issue in Nanded Airport Road, Sangvi"},
+        headers=_auth_headers(citizen_token),
+    )
+    assert r1.status_code == 200
+    b1 = r1.json()
+    draft_id = b1["draft_id"]
+    assert b1["extraction"]["ready_to_submit"] is False
+    assert "sorry" not in b1["extraction"]["assistant_reply_localized"].lower()
+    assert "nanded taluka" not in b1["extraction"]["assistant_reply_localized"].lower()
+
+    # Turn 2: Complete outage -> must NOT say Irregular water supply; asks duration
+    r2 = client.post(
+        "/api/v1/grievances/intake-draft",
+        data={"draft_id": draft_id, "text": "Completely stopped. No water is coming at all."},
+        headers=_auth_headers(citizen_token),
+    )
+    assert r2.status_code == 200
+    b2 = r2.json()
+    assert b2["extraction"]["issue_subtype"] == "complete_water_outage"
+    assert b2["extraction"]["suggested_subcategory"] == "Complete water supply outage"
+    assert b2["extraction"]["ready_to_submit"] is False
+
+    # Turn 3: Duration
+    r3 = client.post(
+        "/api/v1/grievances/intake-draft",
+        data={"draft_id": draft_id, "text": "From 5 days"},
+        headers=_auth_headers(citizen_token),
+    )
+    assert r3.status_code == 200
+    b3 = r3.json()
+    assert b3["extraction"]["duration_text"] == "5 days"
+
+    # Turn 4: Affected households
+    r4 = client.post(
+        "/api/v1/grievances/intake-draft",
+        data={"draft_id": draft_id, "text": "Around 20 families on my street"},
+        headers=_auth_headers(citizen_token),
+    )
+    assert r4.status_code == 200
+    b4 = r4.json()
+    assert "20 families" in b4["extraction"]["affected_scope"].lower()
+
+    # Turn 5: Decline photo -> records unavailable without repeating full summary
+    r5 = client.post(
+        "/api/v1/grievances/intake-draft",
+        data={"draft_id": draft_id, "text": "I don't have any photo right now."},
+        headers=_auth_headers(citizen_token),
+    )
+    assert r5.status_code == 200
+    b5 = r5.json()
+    assert b5["extraction"]["evidence_status"] == "unavailable"
+    assert "optional" in b5["extraction"]["assistant_reply_localized"].lower()
+    assert "category:" not in b5["extraction"]["assistant_reply_localized"].lower()
+
+    # Turn 6: Request complete complaint details
+    r6 = client.post(
+        "/api/v1/grievances/intake-draft",
+        data={"draft_id": draft_id, "text": "Show complete complaint details"},
+        headers=_auth_headers(citizen_token),
+    )
+    assert r6.status_code == 200
+    summary = r6.json()["extraction"]["assistant_reply_localized"]
+    assert "Issue: Complete water supply outage" in summary
+    assert "Duration: 5 days" in summary
+    assert "Evidence: Not provided" in summary
+    assert "nanded taluka" not in summary.lower()
+
+    # Turn 7: Confirm submission
+    r7 = client.post(
+        "/api/v1/grievances/intake-draft",
+        data={"draft_id": draft_id, "text": "Yes"},
+        headers=_auth_headers(citizen_token),
+    )
+    assert r7.status_code == 200
+    b7 = r7.json()
+    assert b7["extraction"]["draft_stage"] == "CONFIRMED"
+    assert b7["submitted_grievance"] is not None
+    assert b7["submitted_grievance"]["grievance"]["category_id"] == "C004"
+    assert b7["submitted_grievance"]["grievance"]["tracking_code"].startswith("GRV-LIVE-")
+

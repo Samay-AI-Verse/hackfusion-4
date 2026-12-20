@@ -36,5 +36,11 @@ include = ["app*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["."]
+pythonpath = [".", "..", "../ai-core"]
 asyncio_default_fixture_loop_scope = "function"
+
+[tool.pyrefly]
+search-path = [".", "..", "../ai-core"]
+
+[tool.pyright]
+extraPaths = ["..", "../ai-core"]
