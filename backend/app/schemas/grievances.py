@@ -63,6 +63,7 @@ class IntakeDraftResponse(BaseModel):
     turn_number: int = 1
     attachments: list[AttachmentItem] = Field(default_factory=list)
     tracking_preview: PublicTrackResponse | None = None
+    submitted_grievance: CreateGrievanceResponse | None = None
     langfuse_trace_id: str | None = None
     langfuse_trace_url: str | None = None
 
@@ -190,6 +191,9 @@ class CreateGrievanceResponse(BaseModel):
     duplicate_candidates: list[DuplicateCandidate] = Field(default_factory=list)
     evidence_summary: str
     langfuse_trace_url: str | None = None
+
+
+IntakeDraftResponse.model_rebuild()
 
 
 class AssignGrievanceRequest(BaseModel):

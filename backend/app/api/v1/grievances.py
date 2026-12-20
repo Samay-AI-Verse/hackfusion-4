@@ -38,8 +38,10 @@ router = APIRouter(prefix="/grievances", tags=["Grievances"])
 async def create_intake_draft(
     text: Optional[str] = Form(default=None),
     language_hint: Optional[str] = Form(default=None),
+    language_mode: str = Form(default="auto"),
     draft_id: Optional[uuid.UUID] = Form(default=None),
     audio_file: Optional[UploadFile] = File(default=None),
+    image_file: Optional[UploadFile] = File(default=None),
     db: Session = Depends(get_db),
     actor: AuthenticatedUser = Depends(require_roles("CITIZEN", "ADMIN")),
     settings: BackendSettings = Depends(get_settings),
@@ -52,12 +54,21 @@ async def create_intake_draft(
         audio_filename = audio_file.filename
         audio_mime = audio_file.content_type
 
-    if not (text and text.strip()) and not audio_bytes:
+    image_bytes: bytes | None = None
+    image_filename: str | None = None
+    image_mime: str | None = None
+    if image_file is not None:
+        image_bytes = await image_file.read()
+        image_filename = image_file.filename
+        image_mime = image_file.content_type
+
+    if not (text and text.strip()) and not audio_bytes and not image_bytes:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Provide either complaint text or an audio recording.",
+            detail="Provide complaint text, an audio recording, or a photo attachment.",
         )
 
+    safe_mode = "locked" if language_mode == "locked" else "auto"
     return grievance_service.create_intake_draft(
         session=db,
         actor=actor,
@@ -66,9 +77,31 @@ async def create_intake_draft(
         audio_bytes=audio_bytes,
         audio_filename=audio_filename,
         audio_mime_type=audio_mime,
+        image_bytes=image_bytes,
+        image_filename=image_filename,
+        image_mime_type=image_mime,
         language_hint=language_hint,
+        language_mode=safe_mode,
         draft_id=draft_id,
     )
+
+
+@router.get("/drafts/active", response_model=IntakeDraftResponse | None)
+def get_active_draft(
+    db: Session = Depends(get_db),
+    actor: AuthenticatedUser = Depends(require_roles("CITIZEN", "ADMIN")),
+    settings: BackendSettings = Depends(get_settings),
+) -> IntakeDraftResponse | None:
+    return grievance_service.get_active_draft(db, actor, settings)
+
+
+@router.post("/drafts/{draft_id}/cancel")
+def cancel_active_draft(
+    draft_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    actor: AuthenticatedUser = Depends(require_roles("CITIZEN", "ADMIN")),
+) -> dict[str, str]:
+    return grievance_service.cancel_draft(db, draft_id, actor)
 
 
 @router.post("/attachments", response_model=AttachmentItem, status_code=201)

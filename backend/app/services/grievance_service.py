@@ -137,9 +137,22 @@ def create_intake_draft(
     audio_filename: str | None,
     audio_mime_type: str | None,
     language_hint: str | None,
+    language_mode: str = "auto",
     draft_id: uuid.UUID | None = None,
+    image_bytes: bytes | None = None,
+    image_filename: str | None = None,
+    image_mime_type: str | None = None,
 ) -> IntakeDraftResponse:
+    if image_bytes is not None:
+        _validate_image_payload(
+            settings=settings,
+            filename=image_filename or "evidence.jpg",
+            content_type=image_mime_type or "application/octet-stream",
+            raw_bytes=image_bytes,
+        )
+
     existing_draft: GrievanceDraft | None = None
+    previous_extraction: IntakeExtraction | None = None
     prior_history: list[dict] = []
     turn_number = 1
     if draft_id is not None:
@@ -152,12 +165,21 @@ def create_intake_draft(
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Draft has already been submitted.")
         prior_history = list(existing_draft.conversation_history or [])
         turn_number = int(existing_draft.turn_count or 1) + 1
+        if existing_draft.extracted_json:
+            previous_extraction = IntakeExtraction.model_validate(existing_draft.extracted_json)
 
     history_turns = [
         ChatTurn(role=item["role"], text=item["text"])
         for item in prior_history
         if item.get("role") in ("citizen", "assistant") and item.get("text")
     ]
+    has_existing_attachments = bool(
+        existing_draft is not None
+        and session.scalar(
+            select(GrievanceAttachment.id).where(GrievanceAttachment.draft_id == existing_draft.id)
+        )
+        is not None
+    )
 
     engine = build_ai_engine(session, settings)
     draft_out = engine.extract_intake_draft(
@@ -167,9 +189,12 @@ def create_intake_draft(
             audio_filename=audio_filename,
             audio_mime_type=audio_mime_type,
             language_hint=language_hint,  # type: ignore[arg-type]
+            language_mode=language_mode,  # type: ignore[arg-type]
             trace_session_id=f"draft-{str(actor.id)[:8]}",
             conversation_history=history_turns,
             turn_number=turn_number,
+            has_image_attachment=bool(image_bytes) or has_existing_attachments,
+            previous_extraction=previous_extraction,
         )
     )
     ext = draft_out.extraction
@@ -197,18 +222,35 @@ def create_intake_draft(
         {"role": "assistant", "text": assistant_msg, "timestamp": now_iso},
     ]
 
-    # Guardrail: out-of-scope and track queries do NOT pollute or create a complaint draft
+    # Handle explicit cancellation cleanly
+    if ext.intent_scope == "CANCEL_GRIEVANCE":
+        if existing_draft is not None:
+            existing_draft.status = "CANCELLED"
+            existing_draft.conversation_history = updated_history
+            session.commit()
+        return IntakeDraftResponse(
+            draft_id=None,
+            model_used=draft_out.model_used,
+            extraction=ext,
+            conversation_history=[ChatMessageItem(**m) for m in updated_history],
+            turn_number=1,
+            attachments=[],
+            langfuse_trace_id=draft_out.langfuse_trace_id,
+            langfuse_trace_url=draft_out.langfuse_trace_url,
+        )
+
+    # Guardrail: out-of-scope and track queries do NOT alter extracted slots, but persist history on existing draft
     if ext.intent_scope in ("OUT_OF_SCOPE", "TRACK_GRIEVANCE"):
-        attachments = (
-            [
+        attachments: list[AttachmentItem] = []
+        if existing_draft is not None:
+            existing_draft.conversation_history = updated_history
+            session.commit()
+            attachments = [
                 _attachment_to_item(a)
                 for a in session.scalars(
                     select(GrievanceAttachment).where(GrievanceAttachment.draft_id == existing_draft.id)
                 ).all()
             ]
-            if existing_draft is not None
-            else []
-        )
         return IntakeDraftResponse(
             draft_id=existing_draft.id if existing_draft else None,
             model_used=draft_out.model_used,
@@ -250,12 +292,44 @@ def create_intake_draft(
     session.commit()
     session.refresh(draft)
 
+    if image_bytes is not None:
+        save_photo_attachment(
+            session=session,
+            actor=actor,
+            settings=settings,
+            filename=image_filename or "evidence.jpg",
+            content_type=image_mime_type or "application/octet-stream",
+            raw_bytes=image_bytes,
+            draft_id=draft.id,
+        )
+
     attachments = [
         _attachment_to_item(a)
         for a in session.scalars(
             select(GrievanceAttachment).where(GrievanceAttachment.draft_id == draft.id)
         ).all()
     ]
+
+    # Explicit chat confirmation ("Yes" / "Confirm") triggers authoritative backend submission
+    submitted_grievance: CreateGrievanceResponse | None = None
+    if ext.draft_stage == "CONFIRMED":
+        submitted_grievance = submit_grievance(
+            session=session,
+            actor=actor,
+            req=CreateGrievanceRequest(
+                draft_id=draft.id,
+                idempotency_key=f"chat-confirm-{draft.id}",
+            ),
+            settings=settings,
+        )
+        confirm_note = (
+            f"Grievance registered! Tracking ID: {submitted_grievance.grievance.tracking_code} "
+            f"(Status: {submitted_grievance.grievance.status}, Dept: {submitted_grievance.grievance.department_id})."
+        )
+        ext = ext.model_copy(update={"assistant_reply_localized": confirm_note})
+        updated_history[-1] = {"role": "assistant", "text": confirm_note, "timestamp": now_iso}
+        draft.conversation_history = updated_history
+        session.commit()
 
     return IntakeDraftResponse(
         draft_id=draft.id,
@@ -264,6 +338,7 @@ def create_intake_draft(
         conversation_history=[ChatMessageItem(**m) for m in (draft.conversation_history or [])],
         turn_number=draft.turn_count,
         attachments=attachments,
+        submitted_grievance=submitted_grievance,
         langfuse_trace_id=draft_out.langfuse_trace_id,
         langfuse_trace_url=draft_out.langfuse_trace_url,
     )
@@ -987,21 +1062,12 @@ _ALLOWED_IMAGE_EXT = {
 }
 
 
-def save_photo_attachment(
-    session: Session,
-    actor: AuthenticatedUser,
+def _validate_image_payload(
     settings: BackendSettings,
     filename: str,
     content_type: str,
     raw_bytes: bytes,
-    draft_id: uuid.UUID | None = None,
-    grievance_id: uuid.UUID | None = None,
-) -> AttachmentItem:
-    if draft_id is None and grievance_id is None:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Either draft_id or grievance_id must be provided.",
-        )
+) -> tuple[str, str]:
     if not raw_bytes or len(raw_bytes) > settings.max_attachment_bytes:
         raise HTTPException(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE,
@@ -1023,6 +1089,79 @@ def save_photo_attachment(
                 status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
                 detail="Only JPG, PNG, and WEBP image attachments are allowed.",
             )
+    return ext, safe_ct
+
+
+def get_active_draft(
+    session: Session,
+    actor: AuthenticatedUser,
+    settings: BackendSettings,
+) -> IntakeDraftResponse | None:
+    now = datetime.now(timezone.utc)
+    draft = session.scalar(
+        select(GrievanceDraft)
+        .where(
+            GrievanceDraft.citizen_id == actor.id,
+            GrievanceDraft.status == "DRAFT",
+            GrievanceDraft.expires_at > now,
+        )
+        .order_by(desc(GrievanceDraft.created_at))
+    )
+    if draft is None:
+        return None
+    ext = IntakeExtraction.model_validate(draft.extracted_json)
+    attachments = [
+        _attachment_to_item(a)
+        for a in session.scalars(
+            select(GrievanceAttachment).where(GrievanceAttachment.draft_id == draft.id)
+        ).all()
+    ]
+    engine = build_ai_engine(session, settings)
+    return IntakeDraftResponse(
+        draft_id=draft.id,
+        model_used="resumed-draft",
+        extraction=ext,
+        conversation_history=[ChatMessageItem(**m) for m in (draft.conversation_history or [])],
+        turn_number=draft.turn_count,
+        attachments=attachments,
+        langfuse_trace_id=draft.langfuse_trace_id,
+        langfuse_trace_url=engine.langfuse.build_trace_url(draft.langfuse_trace_id),
+    )
+
+
+def cancel_draft(
+    session: Session,
+    draft_id: uuid.UUID,
+    actor: AuthenticatedUser,
+) -> dict[str, str]:
+    draft = session.get(GrievanceDraft, draft_id)
+    if draft is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Draft not found.")
+    if draft.citizen_id != actor.id and actor.role != "ADMIN":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cannot cancel another citizen's draft.")
+    if draft.status != "DRAFT":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Only pending drafts can be cancelled.")
+    draft.status = "CANCELLED"
+    session.commit()
+    return {"status": "CANCELLED", "draft_id": str(draft.id)}
+
+
+def save_photo_attachment(
+    session: Session,
+    actor: AuthenticatedUser,
+    settings: BackendSettings,
+    filename: str,
+    content_type: str,
+    raw_bytes: bytes,
+    draft_id: uuid.UUID | None = None,
+    grievance_id: uuid.UUID | None = None,
+) -> AttachmentItem:
+    if draft_id is None and grievance_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Either draft_id or grievance_id must be provided.",
+        )
+    ext, safe_ct = _validate_image_payload(settings, filename, content_type, raw_bytes)
 
     if draft_id is not None:
         draft = session.get(GrievanceDraft, draft_id)
