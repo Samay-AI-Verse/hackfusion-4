@@ -1,7 +1,21 @@
 export type Role = "CITIZEN" | "OFFICER" | "ADMIN";
 export type LanguageCode = "en" | "hi" | "mr" | "unknown";
+export type ResponseStyle = "en" | "hi" | "mr" | "hinglish" | "marathi_roman";
+export type DraftStage =
+  | "COLLECTING"
+  | "CLARIFYING"
+  | "READY_FOR_REVIEW"
+  | "CONFIRMED"
+  | "CANCELLED"
+  | "TRACKING"
+  | "OUT_OF_SCOPE";
 export type PriorityLevel = "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
-export type IntentScope = "NEW_GRIEVANCE" | "CLARIFY_GRIEVANCE" | "TRACK_GRIEVANCE" | "OUT_OF_SCOPE";
+export type IntentScope =
+  | "NEW_GRIEVANCE"
+  | "CLARIFY_GRIEVANCE"
+  | "TRACK_GRIEVANCE"
+  | "CANCEL_GRIEVANCE"
+  | "OUT_OF_SCOPE";
 
 export interface UserProfile {
   id: string;
@@ -61,19 +75,35 @@ export interface ChatMessageItem {
 
 export interface IntakeExtraction {
   intent_scope: IntentScope;
+  draft_stage?: DraftStage;
   detected_language: LanguageCode;
+  response_style?: ResponseStyle;
   original_text: string;
   normalized_text_en: string;
   ai_summary: string;
+  problem_understanding_summary?: string;
   suggested_category_id: string;
   suggested_category_name: string;
   suggested_subcategory: string;
+  issue_subtype?: string | null;
   broad_location_taluka: string | null;
   broad_location_locality: string | null;
+  citizen_provided_location?: string | null;
+  duration_text?: string | null;
+  affected_scope?: string | null;
+  nearby_landmark?: string | null;
+  evidence_status?: "not_checked" | "attached" | "unavailable";
   urgency: PriorityLevel;
   sentiment: "CALM" | "CONCERNED" | "URGENT" | "DISTRESSED";
   confidence: number;
   missing_fields: string[];
+  needs_essential_clarification?: boolean;
+  clarifying_question?: string | null;
+  correction_detected?: boolean;
+  contradiction_needs_clarification?: boolean;
+  additional_issues?: string[];
+  safety_advisory?: string | null;
+  unmatched_category_flag?: boolean;
   confirmation_prompt_localized: string;
   assistant_reply_localized: string;
   ready_to_submit: boolean;
@@ -89,6 +119,11 @@ export interface IntakeDraftResponse {
   turn_number: number;
   attachments: AttachmentItem[];
   tracking_preview?: PublicTrackResponse | null;
+  submitted_grievance?: {
+    grievance: GrievanceSummaryItem;
+    triage_status: string;
+    langfuse_trace_url: string | null;
+  } | null;
   langfuse_trace_id: string | null;
   langfuse_trace_url: string | null;
 }

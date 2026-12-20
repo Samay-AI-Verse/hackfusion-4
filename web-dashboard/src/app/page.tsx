@@ -70,12 +70,14 @@ export default function HomePage() {
             </p>
             <div className="mt-4 flex gap-2">
               <input
+                suppressHydrationWarning
                 value={trackCode}
                 onChange={(e) => setTrackCode(e.target.value)}
                 placeholder="e.g. GRV-LIVE-A1B2C3"
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-900 focus:outline-none"
               />
               <button
+                suppressHydrationWarning
                 type="submit"
                 className="inline-flex items-center gap-1.5 rounded-lg bg-blue-900 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800"
               >
