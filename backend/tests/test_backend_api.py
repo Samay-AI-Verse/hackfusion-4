@@ -658,3 +658,87 @@ def test_water_complaint_e2e_subtype_duration_households_photo_decline_summary_c
     assert b7["submitted_grievance"]["grievance"]["category_id"] == "C004"
     assert b7["submitted_grievance"]["grievance"]["tracking_code"].startswith("GRV-LIVE-")
 
+
+def test_second_round_audit_rejection_correction_location_and_no_false_submit(
+    client, monkeypatch
+) -> None:
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "groq_api_key", "")
+
+    citizen_token = client.post(
+        "/api/v1/auth/demo-login", json={"demo_persona": "CITIZEN"}
+    ).json()["access_token"]
+
+    r1 = client.post(
+        "/api/v1/grievances/intake-draft",
+        data={"text": "There is no water supply in Nanded Airport Road, Sangvi. We have not received water for 5 days."},
+        headers=_auth_headers(citizen_token),
+    )
+    assert r1.status_code == 200
+    draft_id = r1.json()["draft_id"]
+    assert r1.json()["extraction"]["citizen_provided_location"] == "Nanded Airport Road, Sangvi"
+
+    r2 = client.post(
+        "/api/v1/grievances/intake-draft",
+        data={"draft_id": draft_id, "text": "Completely stopped. No water is coming at all."},
+        headers=_auth_headers(citizen_token),
+    )
+    assert r2.status_code == 200
+    assert "complete water outage" in r2.json()["extraction"]["assistant_reply_localized"].lower()
+
+    r3 = client.post(
+        "/api/v1/grievances/intake-draft",
+        data={"draft_id": draft_id, "text": "It is affecting our entire street. Around 20 families are facing this issue."},
+        headers=_auth_headers(citizen_token),
+    )
+    assert r3.status_code == 200
+
+    r4 = client.post(
+        "/api/v1/grievances/intake-draft",
+        data={"draft_id": draft_id, "text": "I don't have any photo right now."},
+        headers=_auth_headers(citizen_token),
+    )
+    assert r4.status_code == 200
+
+    # Meta question ("aapka nam kya he") keeps draft intact without submitting
+    r_id = client.post(
+        "/api/v1/grievances/intake-draft",
+        data={"draft_id": draft_id, "text": "aapka nam kya he"},
+        headers=_auth_headers(citizen_token),
+    )
+    assert r_id.status_code == 200
+    assert r_id.json()["submitted_grievance"] is None
+    assert "samadhansetu" in r_id.json()["extraction"]["assistant_reply_localized"].lower()
+
+    # Rejection with inline corrections must NOT submit, must preserve 5 days & 20 families
+    r_rej = client.post(
+        "/api/v1/grievances/intake-draft",
+        data={
+            "draft_id": draft_id,
+            "text": "No. The location is specifically Nanded Airport Road, Sangvi, not just Nanded. Also, this is a complete water outage, not irregular water supply.",
+        },
+        headers=_auth_headers(citizen_token),
+    )
+    assert r_rej.status_code == 200
+    b_rej = r_rej.json()
+    assert b_rej["submitted_grievance"] is None
+    assert b_rej["extraction"]["draft_stage"] == "READY_FOR_REVIEW"
+    assert b_rej["extraction"]["citizen_provided_location"] == "Nanded Airport Road, Sangvi"
+    assert b_rej["extraction"]["duration_text"] == "5 days"
+    assert "20 families" in b_rej["extraction"]["affected_scope"].lower()
+    assert b_rej["extraction"]["evidence_status"] == "unavailable"
+    assert "Category: Water Supply\n" in b_rej["extraction"]["assistant_reply_localized"]
+    assert "Location: Nanded Airport Road, Sangvi" in b_rej["extraction"]["assistant_reply_localized"]
+
+    # Explicit Yes submits cleanly
+    r_yes = client.post(
+        "/api/v1/grievances/intake-draft",
+        data={"draft_id": draft_id, "text": "Yes"},
+        headers=_auth_headers(citizen_token),
+    )
+    assert r_yes.status_code == 200
+    assert r_yes.json()["submitted_grievance"]["grievance"]["broad_location_locality"] == "Airport Road, Sangvi"
+    assert r_yes.json()["submitted_grievance"]["grievance"]["tracking_code"].startswith("GRV-LIVE-")
+
