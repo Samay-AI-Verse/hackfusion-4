@@ -472,7 +472,7 @@ def test_water_subtypes_adaptive_flow_location_photo_decline_summary_and_multili
     ).extraction
     assert outage.suggested_category_id == "C004"
     assert outage.issue_subtype == "complete_water_outage"
-    assert outage.suggested_subcategory == "Complete water supply outage"
+    assert outage.suggested_subcategory == "Irregular water supply"
     assert outage.duration_text == "5 days"
     assert "nanded taluka" not in outage.assistant_reply_localized.lower()
 
@@ -490,7 +490,7 @@ def test_water_subtypes_adaptive_flow_location_photo_decline_summary_and_multili
     ).extraction
     assert low_p.suggested_category_id == "C004"
     assert low_p.issue_subtype == "low_water_pressure"
-    assert low_p.suggested_subcategory == "Low water pressure"
+    assert low_p.suggested_subcategory == "Irregular water supply"
 
     dirty = agent.extract_draft(
         IntakeDraftInput(raw_text="Dirty and muddy water coming from tap for 2 days in Biloli"),
@@ -498,7 +498,7 @@ def test_water_subtypes_adaptive_flow_location_photo_decline_summary_and_multili
     ).extraction
     assert dirty.suggested_category_id == "C005"
     assert dirty.issue_subtype == "dirty_water"
-    assert dirty.suggested_subcategory == "Dirty / contaminated water"
+    assert dirty.suggested_subcategory == "Water quality concern"
 
     leak = agent.extract_draft(
         IntakeDraftInput(raw_text="Water leakage from street valve for 2 days in Kandhar"),
@@ -506,7 +506,7 @@ def test_water_subtypes_adaptive_flow_location_photo_decline_summary_and_multili
     ).extraction
     assert leak.suggested_category_id == "C003"
     assert leak.issue_subtype == "water_leakage"
-    assert leak.suggested_subcategory == "Water leakage"
+    assert leak.suggested_subcategory == "Pipeline leakage"
 
     # 6-11: Realistic multi-turn conversation (no apologies, no Nanded taluka invention,
     # duration -> households -> photo decline -> full summary -> correction -> confirmation)
@@ -523,7 +523,7 @@ def test_water_subtypes_adaptive_flow_location_photo_decline_summary_and_multili
         categories=catalog,
     ).extraction
     assert s2.issue_subtype == "complete_water_outage"
-    assert s2.suggested_subcategory == "Complete water supply outage"
+    assert s2.suggested_subcategory == "Irregular water supply"
     assert s2.ready_to_submit is False  # Missing duration
     assert "sorry" not in s2.assistant_reply_localized.lower()
 
@@ -634,7 +634,7 @@ def test_second_round_audit_location_category_consistency_rejection_and_identity
     assert t2.suggested_category_id == "C004"
     assert t2.suggested_category_name == "Water Supply"
     assert t2.issue_subtype == "complete_water_outage"
-    assert t2.suggested_subcategory == "Complete water supply outage"
+    assert t2.suggested_subcategory == "Irregular water supply"
     assert t2.citizen_provided_location == "Nanded Airport Road, Sangvi"
     assert t2.duration_text == "5 days"
     assert "complete water outage" in t2.assistant_reply_localized.lower()
@@ -763,7 +763,7 @@ def test_hinglish_vague_road_under_construction_and_natural_replies() -> None:
     assert r2.issue_subtype == "under_construction_road"
     assert "roads and infrastructure" not in r2.assistant_reply_localized.lower()
 
-    # Turn 3: Place names stay in Hinglish and preserve Sangvi alongside Airport Road
+    # Turn 3: Place names stay in Hinglish and preserve Sangvi alongside Airport Road; asks duration
     r3 = agent.extract_draft(
         IntakeDraftInput(
             raw_text="nanded airport road nanded sangvi",
@@ -777,7 +777,19 @@ def test_hinglish_vague_road_under_construction_and_natural_replies() -> None:
     assert r3.broad_location_locality is not None and "sangvi" in r3.broad_location_locality.lower()
     assert r3.citizen_provided_location is not None and "sangvi" in r3.citizen_provided_location.lower()
     assert "roads and infrastructure" not in r3.assistant_reply_localized.lower()
-    assert r3.ready_to_submit is True
+    assert r3.ready_to_submit is False  # Asks duration before opening review card
+
+    # Turn 4: Provide duration -> unlocks READY_FOR_REVIEW
+    r4 = agent.extract_draft(
+        IntakeDraftInput(
+            raw_text="2 weeks se",
+            turn_number=4,
+            previous_extraction=r3,
+        ),
+        categories=catalog,
+    ).extraction
+    assert r4.duration_text == "2 weeks"
+    assert r4.ready_to_submit is True
 
     # Bare city ("Nanded") without area asks for exact street/area inside Nanded
     bare_city = agent.extract_draft(
@@ -786,3 +798,254 @@ def test_hinglish_vague_road_under_construction_and_natural_replies() -> None:
     ).extraction
     assert bare_city.ready_to_submit is False
     assert "broad_location_locality" in bare_city.missing_fields
+
+
+def test_casual_hinglish_greeting_and_no_repeated_water_question_loop() -> None:
+    from samadhan_ai.config import AICoreSettings
+    from samadhan_ai.contracts import ChatTurn, IntakeDraftInput
+    from samadhan_ai.nodes.intake_node import IntakeAgent
+    from samadhan_ai.observability.langfuse_setup import LangfuseManager
+    from tests.fakes import CsvCategoryCatalog
+
+    catalog = CsvCategoryCatalog().list_categories()
+    agent = IntakeAgent(
+        settings=AICoreSettings(groq_api_key="", langfuse_public_key="", langfuse_secret_key=""),
+        langfuse=LangfuseManager(AICoreSettings()),
+    )
+
+    # 1. Greeting ("hey bro") replies warmly without harsh coding guardrail
+    g = agent.extract_draft(IntakeDraftInput(raw_text="hey bro"), categories=catalog).extraction
+    assert "coding" not in g.assistant_reply_localized.lower()
+    assert "namaste" in g.assistant_reply_localized.lower()
+
+    # 2. Casual Hinglish water issue -> asks water nature once
+    w1 = agent.extract_draft(
+        IntakeDraftInput(raw_text="hamree area me na panii nai aarahe he bro"),
+        categories=catalog,
+    ).extraction
+    assert w1.suggested_category_id == "C004"
+    assert w1.ready_to_submit is False
+
+    # 3. Colloquial typo reply ("panii purii tarikesee aa nai raheh men a aa nai ra he kahipe bhi") MUST recognize complete_water_outage and move on!
+    w2 = agent.extract_draft(
+        IntakeDraftInput(
+            raw_text="panii purii tarikesee aa nai raheh men a aa nai ra he kahipe bhi",
+            conversation_history=[
+                ChatTurn(role="citizen", text="hamree area me na panii nai aarahe he bro"),
+                ChatTurn(role="assistant", text=w1.assistant_reply_localized),
+            ],
+            turn_number=2,
+            previous_extraction=w1,
+        ),
+        categories=catalog,
+    ).extraction
+    assert w2.issue_subtype == "complete_water_outage"
+    assert w2.assistant_reply_localized != w1.assistant_reply_localized
+    assert "paani ki problem exact kya hai" not in w2.assistant_reply_localized.lower()
+
+    # 4. Variant spelling "suppy puri tarikesee band he bro here" also matches complete_water_outage directly
+    w_direct = agent.extract_draft(
+        IntakeDraftInput(raw_text="suppy puri tarikesee band he bro here"),
+        categories=catalog,
+    ).extraction
+    assert w_direct.issue_subtype == "complete_water_outage"
+
+    # 5. Crafted complaint description is factual and free of raw chat filler ("bro", newlines)
+    crafted = agent.extract_draft(
+        IntakeDraftInput(
+            raw_text="nanded airport road sangvi, 5 din se",
+            conversation_history=[
+                ChatTurn(role="citizen", text="hamree area me na panii nai aarahe he bro"),
+                ChatTurn(role="assistant", text=w1.assistant_reply_localized),
+                ChatTurn(role="citizen", text="panii purii tarikesee aa nai raheh men a aa nai ra he kahipe bhi"),
+                ChatTurn(role="assistant", text=w2.assistant_reply_localized),
+            ],
+            turn_number=3,
+            previous_extraction=w2,
+        ),
+        categories=catalog,
+    ).extraction
+    assert "bro" not in crafted.problem_understanding_summary.lower()
+    assert "\n" not in crafted.problem_understanding_summary
+    assert "airport road" in crafted.problem_understanding_summary.lower()
+    assert "5 days" in crafted.problem_understanding_summary.lower()
+    assert "completely stopped" in crafted.problem_understanding_summary.lower()
+
+
+def test_no_duplicate_water_loop_no_magic_keywords_and_natural_proceed() -> None:
+    from samadhan_ai.config import AICoreSettings
+    from samadhan_ai.contracts import ChatTurn, IntakeDraftInput
+    from samadhan_ai.nodes.intake_node import IntakeAgent
+    from samadhan_ai.observability.langfuse_setup import LangfuseManager
+    from tests.fakes import CsvCategoryCatalog
+
+    catalog = CsvCategoryCatalog().list_categories()
+    agent = IntakeAgent(
+        settings=AICoreSettings(groq_api_key="", langfuse_public_key="", langfuse_secret_key=""),
+        langfuse=LangfuseManager(AICoreSettings()),
+    )
+
+    history: list[ChatTurn] = []
+
+    def step(msg: str, prev=None, turn: int = 1):
+        out = agent.extract_draft(
+            IntakeDraftInput(
+                raw_text=msg,
+                conversation_history=list(history),
+                turn_number=turn,
+                previous_extraction=prev,
+            ),
+            categories=catalog,
+        ).extraction
+        history.append(ChatTurn(role="citizen", text=msg))
+        history.append(ChatTurn(role="assistant", text=out.assistant_reply_localized))
+        assert "'summary'" not in out.assistant_reply_localized.lower()
+        assert "'yes'" not in out.assistant_reply_localized.lower()
+        return out
+
+    s1 = step("hamree area me na pani leackage kii problem aa rai he", turn=1)
+    assert s1.suggested_category_id == "C003"
+    assert s1.issue_subtype == "water_leakage"
+    assert s1.ready_to_submit is False
+
+    s2 = step("paniii nai aaraha he from 5 days", prev=s1, turn=2)
+    assert s2.duration_text == "5 days"
+
+    s3 = step("bilkul band he", prev=s2, turn=3)
+    assert s3.suggested_category_id == "C004"
+    assert s3.issue_subtype == "complete_water_outage"
+
+    s4 = step("airport road nanded dict", prev=s3, turn=4)
+    assert s4.broad_location_taluka == "Nanded"
+    assert s4.broad_location_locality is not None and "airport road" in s4.broad_location_locality.lower()
+    assert s4.ready_to_submit is True
+    assert "aur taluka" not in s4.assistant_reply_localized.lower()
+
+    s5 = step("nai he nanded hii taluka he", prev=s4, turn=5)
+    assert s5.draft_stage == "READY_FOR_REVIEW"
+    assert s5.broad_location_taluka == "Nanded"
+    assert "band hai ya paani leak" not in s5.assistant_reply_localized.lower()
+
+    s6 = step("ghar ke aas passs", prev=s5, turn=6)
+    assert s6.affected_scope is not None and "nearby" in s6.affected_scope.lower()
+
+    s7 = step("aage badho", prev=s6, turn=7)
+    assert s7.draft_stage == "CONFIRMED"
+
+
+def test_incomplete_water_draft_asks_missing_duration_before_review_card_triggers() -> None:
+    from samadhan_ai.config import AICoreSettings
+    from samadhan_ai.contracts import ChatTurn, IntakeDraftInput
+    from samadhan_ai.nodes.intake_node import IntakeAgent
+    from samadhan_ai.observability.langfuse_setup import LangfuseManager
+    from tests.fakes import CsvCategoryCatalog
+
+    catalog = CsvCategoryCatalog().list_categories()
+    agent = IntakeAgent(
+        settings=AICoreSettings(groq_api_key="", langfuse_public_key="", langfuse_secret_key=""),
+        langfuse=LangfuseManager(AICoreSettings()),
+    )
+
+    # Turn 1: Dirty water + locality + taluka, but NO duration yet -> must NOT be ready, must ask duration
+    t1 = agent.extract_draft(
+        IntakeDraftInput(raw_text="Sangvi, Nanded mein ganda pani aa raha hai"),
+        categories=catalog,
+    ).extraction
+    assert t1.suggested_category_id == "C005"
+    assert t1.issue_subtype == "dirty_water"
+    assert t1.ready_to_submit is False
+    assert "ready" not in t1.assistant_reply_localized.lower()
+    assert any(k in t1.assistant_reply_localized.lower() for k in ("kitne din", "how long"))
+
+    # Turn 2: Citizen declines photo before answering duration -> accepts photo decline AND still asks duration
+    t2 = agent.extract_draft(
+        IntakeDraftInput(
+            raw_text="photo nai hai",
+            conversation_history=[
+                ChatTurn(role="citizen", text="Sangvi, Nanded mein ganda pani aa raha hai"),
+                ChatTurn(role="assistant", text=t1.assistant_reply_localized),
+            ],
+            turn_number=2,
+            previous_extraction=t1,
+        ),
+        categories=catalog,
+    ).extraction
+    assert t2.evidence_status == "unavailable"
+    assert t2.ready_to_submit is False
+    assert any(k in t2.assistant_reply_localized.lower() for k in ("kitne din", "how long"))
+
+    # Turn 3: Citizen asks 'review' before duration is given -> shows partial summary + missing duration question
+    t3 = agent.extract_draft(
+        IntakeDraftInput(raw_text="review", turn_number=3, previous_extraction=t2),
+        categories=catalog,
+    ).extraction
+    assert t3.ready_to_submit is False
+    assert "submit kar sakte" not in t3.assistant_reply_localized.lower()
+    assert any(k in t3.assistant_reply_localized.lower() for k in ("kitne din", "how long"))
+
+    # Turn 4: Citizen supplies missing duration -> automatically unlocks READY_FOR_REVIEW card!
+    t4 = agent.extract_draft(
+        IntakeDraftInput(raw_text="4 din se", turn_number=4, previous_extraction=t3),
+        categories=catalog,
+    ).extraction
+    assert t4.duration_text == "4 days"
+    assert t4.ready_to_submit is True
+    assert t4.draft_stage == "READY_FOR_REVIEW"
+
+
+def test_roman_marathi_potholes_preserves_locality_script_and_asks_duration() -> None:
+    from samadhan_ai.config import AICoreSettings
+    from samadhan_ai.contracts import IntakeDraftInput
+    from samadhan_ai.nodes.intake_node import IntakeAgent
+    from samadhan_ai.observability.langfuse_setup import LangfuseManager
+    from tests.fakes import CsvCategoryCatalog
+
+    catalog = CsvCategoryCatalog().list_categories()
+    agent = IntakeAgent(
+        settings=AICoreSettings(groq_api_key="", langfuse_public_key="", langfuse_secret_key=""),
+        langfuse=LangfuseManager(AICoreSettings()),
+    )
+
+    m1 = agent.extract_draft(
+        IntakeDraftInput(raw_text="mala mazya city madhe khup problems aahet"),
+        categories=catalog,
+    ).extraction
+    assert m1.response_style == "marathi_roman"
+    assert m1.ready_to_submit is False
+    assert not any("\u0900" <= ch <= "\u097f" for ch in m1.assistant_reply_localized)
+
+    m2 = agent.extract_draft(
+        IntakeDraftInput(raw_text="rastya varti khup khadee aahet", turn_number=2, previous_extraction=m1),
+        categories=catalog,
+    ).extraction
+    assert m2.suggested_category_id == "C001"
+    assert m2.response_style == "marathi_roman"
+    assert m2.ready_to_submit is False
+
+    m3 = agent.extract_draft(
+        IntakeDraftInput(raw_text="nanded madhe", turn_number=3, previous_extraction=m2),
+        categories=catalog,
+    ).extraction
+    assert m3.broad_location_taluka == "Nanded"
+    assert "broad_location_locality" in m3.missing_fields
+    assert m3.ready_to_submit is False
+
+    m4 = agent.extract_draft(
+        IntakeDraftInput(raw_text="aamba nager sangvi", turn_number=4, previous_extraction=m3),
+        categories=catalog,
+    ).extraction
+    assert m4.broad_location_locality is not None
+    assert "aamba nager" in m4.broad_location_locality.lower()
+    assert "sangvi" in m4.broad_location_locality.lower()
+    assert m4.ready_to_submit is False  # Missing duration -> asks duration first
+
+    m5 = agent.extract_draft(
+        IntakeDraftInput(raw_text="2 weeks", turn_number=5, previous_extraction=m4),
+        categories=catalog,
+    ).extraction
+    assert m5.duration_text == "2 weeks"
+    assert m5.ready_to_submit is True
+    assert m5.draft_stage == "READY_FOR_REVIEW"
+    assert "नांदेड तालुका" not in m5.assistant_reply_localized
+    assert "nanded taluka" not in m5.assistant_reply_localized.lower()
+    assert "2 weeks" in m5.problem_understanding_summary.lower()

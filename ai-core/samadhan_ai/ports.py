@@ -6,6 +6,8 @@ from typing import Any, Protocol
 
 from samadhan_ai.contracts import (
     ActionExecutionReceipt,
+    CategoryEmbeddingRecord,
+    CategoryMatchCandidate,
     CategoryPolicyRecord,
     DepartmentRecord,
     DuplicateCandidate,
@@ -21,6 +23,23 @@ class CategoryCatalogPort(Protocol):
 
 class DepartmentDirectoryPort(Protocol):
     def get_department(self, department_id: str) -> DepartmentRecord | None: ...
+
+    def list_departments(self) -> list[DepartmentRecord]: ...
+
+
+class CategorySearchPort(Protocol):
+    def get_category_embedding_metadata(self) -> dict[str, tuple[str, str, str]]:
+        """Return {category_id: (content_hash, embedding_model, embedding_version)} for incremental sync."""
+        ...
+
+    def upsert_category_embeddings(self, records: list[CategoryEmbeddingRecord]) -> int: ...
+
+    def search_categories(
+        self,
+        query_embedding: list[float],
+        top_k: int = 5,
+        active_only: bool = True,
+    ) -> list[CategoryMatchCandidate]: ...
 
 
 class VectorSearchPort(Protocol):

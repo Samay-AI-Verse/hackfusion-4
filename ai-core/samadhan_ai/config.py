@@ -23,6 +23,7 @@ class AICoreSettings(BaseSettings):
     groq_stt_model: str = "whisper-large-v3"
     llm_temperature: float = 0.1
     llm_max_retries: int = 2
+    llm_timeout_seconds: float = 25.0
 
     # Local Multilingual Embeddings (Groq does not host text embedding models)
     embedding_model: str = "l3cube-pune/indic-sentence-similarity-sbert"

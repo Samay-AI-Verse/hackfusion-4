@@ -75,6 +75,7 @@ class CreateGrievanceRequest(BaseModel):
     confirmed_taluka: str | None = None
     confirmed_locality: str | None = None
     confirmed_description: str | None = None
+    create_follow_up_draft: bool = True
 
 
 class GrievanceSummaryItem(BaseModel):
@@ -190,6 +191,7 @@ class CreateGrievanceResponse(BaseModel):
     similar_cases: list[SimilarCaseMatch] = Field(default_factory=list)
     duplicate_candidates: list[DuplicateCandidate] = Field(default_factory=list)
     evidence_summary: str
+    follow_up_draft_id: UUID | None = None
     langfuse_trace_url: str | None = None
 
 
@@ -286,12 +288,30 @@ class AnalyticsOverviewResponse(BaseModel):
     taluka_hotspots: list[TalukaHotspotItem]
 
 
+class CategoryCreateRequest(BaseModel):
+    category_id: str = Field(min_length=2, max_length=16)
+    category: str = Field(min_length=2, max_length=120)
+    subcategory: str = Field(min_length=2, max_length=180)
+    responsible_department_id: str = Field(min_length=2, max_length=16)
+    default_assignee: str | None = None
+    sla_days: int = Field(default=5, gt=0)
+    sensitive: bool = False
+    identity_hiding: bool = False
+    default_priority: Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"] = "MEDIUM"
+    auto_resolution_allowed: bool = True
+    policy_note: str = "AI may recommend routing; closure must follow configured policy and human/customer confirmation."
+    description: str | None = None
+    is_active: bool = True
+
+
 class CategoryUpdateRequest(BaseModel):
     sla_days: int | None = Field(default=None, gt=0)
     sensitive: bool | None = None
     identity_hiding: bool | None = None
     auto_resolution_allowed: bool | None = None
     policy_note: str | None = None
+    description: str | None = None
+    is_active: bool | None = None
 
 
 class HealthReadinessResponse(BaseModel):
@@ -311,6 +331,7 @@ __all__ = [
     "ApprovalDecisionResponse",
     "AssignGrievanceRequest",
     "AuditLogItem",
+    "CategoryCreateRequest",
     "CategoryPolicyRecord",
     "CategoryUpdateRequest",
     "CitizenFeedbackRequest",

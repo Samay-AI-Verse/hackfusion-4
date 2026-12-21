@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import json
 from pathlib import Path
 from typing import Any
 
@@ -27,10 +28,13 @@ def _parse_bool(v: str) -> bool:
 class CsvCategoryCatalog:
     def __init__(self, csv_path: Path = RAW_DIR / "grievance_category_master.csv") -> None:
         self._items: dict[str, CategoryPolicyRecord] = {}
+        desc_path = csv_path.parent / "category_descriptions.json"
+        desc_map: dict[str, str] = json.loads(desc_path.read_text(encoding="utf-8")) if desc_path.exists() else {}
         with csv_path.open("r", encoding="utf-8-sig", newline="") as fh:
             for row in csv.DictReader(fh):
+                cid = row["category_id"].strip()
                 rec = CategoryPolicyRecord(
-                    category_id=row["category_id"].strip(),
+                    category_id=cid,
                     category=row["category"].strip(),
                     subcategory=row["subcategory"].strip(),
                     responsible_department_id=row["responsible_department_id"].strip(),
@@ -42,6 +46,7 @@ class CsvCategoryCatalog:
                     default_priority=row["default_priority"].strip(),  # type: ignore[arg-type]
                     auto_resolution_allowed=_parse_bool(row["auto_resolution_allowed"]),
                     policy_note=row["policy_note"].strip(),
+                    description=desc_map.get(cid),
                 )
                 self._items[rec.category_id] = rec
 
@@ -74,6 +79,9 @@ class CsvDepartmentDirectory:
 
     def get_department(self, department_id: str) -> DepartmentRecord | None:
         return self._items.get(department_id)
+
+    def list_departments(self) -> list[DepartmentRecord]:
+        return list(self._items.values())
 
 
 class Fake768Encoder:

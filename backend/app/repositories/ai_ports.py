@@ -11,6 +11,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from database.schema import (
+    CategoryEmbedding,
     ClusterMember,
     Department,
     Grievance,
@@ -22,6 +23,8 @@ from database.schema import (
 )
 from samadhan_ai.contracts import (
     ActionExecutionReceipt,
+    CategoryEmbeddingRecord,
+    CategoryMatchCandidate,
     CategoryPolicyRecord,
     DepartmentRecord,
     DuplicateCandidate,
@@ -48,14 +51,19 @@ class SqlAlchemyCategoryCatalogPort:
             default_priority=row.default_priority,  # type: ignore[arg-type]
             auto_resolution_allowed=row.auto_resolution_allowed,
             policy_note=row.policy_note,
+            description=row.description,
+            is_active=row.is_active,
         )
 
     def get_category(self, category_id: str) -> CategoryPolicyRecord | None:
         row = self.session.get(GrievanceCategory, category_id)
         return self._to_record(row) if row else None
 
-    def list_categories(self) -> list[CategoryPolicyRecord]:
-        rows = self.session.scalars(select(GrievanceCategory).order_by(GrievanceCategory.category_id)).all()
+    def list_categories(self, active_only: bool = True) -> list[CategoryPolicyRecord]:
+        stmt = select(GrievanceCategory).order_by(GrievanceCategory.category_id)
+        if active_only:
+            stmt = stmt.where(GrievanceCategory.is_active.is_(True))
+        rows = self.session.scalars(stmt).all()
         return [self._to_record(r) for r in rows]
 
 
@@ -221,11 +229,16 @@ class PgVectorSearchPort:
         durations: list[int] = []
         breaches = 0
         for sub_d, res_d, sla in rows:
+            if res_d is None:
+                continue
             dur = max(0, (res_d - sub_d).days)
             durations.append(dur)
             if dur > sla:
                 breaches += 1
-        breach_rate = breaches / len(rows)
+        if not durations:
+            cat = self.session.get(GrievanceCategory, category_id)
+            return (0.35, float(cat.sla_days if cat else 5))
+        breach_rate = breaches / len(durations)
         p75 = float(np.percentile(durations, 75))
         return (breach_rate, p75)
 
@@ -375,3 +388,139 @@ class SqlAlchemyActionDispatcherPort:
             )
 
         raise ValueError(f"Unsupported action_type: {action_type}")
+
+
+class PgCategorySearchPort:
+    """Pgvector (and SQLite NumPy fallback) adapter for dynamic category embedding storage & lookup."""
+
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def _is_postgres(self) -> bool:
+        bind = self.session.get_bind()
+        return bind is not None and bind.dialect.name == "postgresql"
+
+    def get_category_embedding_metadata(self) -> dict[str, tuple[str, str, str]]:
+        rows = self.session.execute(
+            select(
+                CategoryEmbedding.category_id,
+                CategoryEmbedding.content_hash,
+                CategoryEmbedding.embedding_model,
+                CategoryEmbedding.embedding_version,
+            )
+        ).all()
+        return {r[0]: (r[1], r[2], r[3]) for r in rows}
+
+    def upsert_category_embeddings(self, records: list[CategoryEmbeddingRecord]) -> int:
+        if not records:
+            return 0
+        if self._is_postgres():
+            from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+            for rec in records:
+                stmt = (
+                    pg_insert(CategoryEmbedding)
+                    .values(
+                        category_id=rec.category_id,
+                        embedding=rec.embedding,
+                        embedding_model=rec.embedding_model,
+                        embedding_version=rec.embedding_version,
+                        content_hash=rec.content_hash,
+                        content_for_embedding=rec.content_for_embedding,
+                    )
+                    .on_conflict_do_update(
+                        index_elements=[CategoryEmbedding.category_id],
+                        set_={
+                            "embedding": rec.embedding,
+                            "embedding_model": rec.embedding_model,
+                            "embedding_version": rec.embedding_version,
+                            "content_hash": rec.content_hash,
+                            "content_for_embedding": rec.content_for_embedding,
+                        },
+                    )
+                )
+                self.session.execute(stmt)
+        else:
+            for rec in records:
+                existing = self.session.get(CategoryEmbedding, rec.category_id)
+                if existing is not None:
+                    existing.embedding = rec.embedding
+                    existing.embedding_model = rec.embedding_model
+                    existing.embedding_version = rec.embedding_version
+                    existing.content_hash = rec.content_hash
+                    existing.content_for_embedding = rec.content_for_embedding
+                else:
+                    self.session.add(
+                        CategoryEmbedding(
+                            category_id=rec.category_id,
+                            embedding=rec.embedding,
+                            embedding_model=rec.embedding_model,
+                            embedding_version=rec.embedding_version,
+                            content_hash=rec.content_hash,
+                            content_for_embedding=rec.content_for_embedding,
+                        )
+                    )
+        self.session.commit()
+        return len(records)
+
+    def search_categories(
+        self,
+        query_embedding: list[float],
+        top_k: int = 5,
+        active_only: bool = True,
+    ) -> list[CategoryMatchCandidate]:
+        if self._is_postgres():
+            distance_expr = CategoryEmbedding.embedding.cosine_distance(query_embedding)
+            sim_expr = (1.0 - distance_expr).label("similarity")
+            stmt = (
+                select(GrievanceCategory, sim_expr)
+                .join(CategoryEmbedding, GrievanceCategory.category_id == CategoryEmbedding.category_id)
+            )
+            if active_only:
+                stmt = stmt.where(GrievanceCategory.is_active.is_(True))
+            stmt = stmt.order_by(distance_expr.asc()).limit(top_k)
+            rows = self.session.execute(stmt).all()
+            return [
+                CategoryMatchCandidate(
+                    category_id=cat.category_id,
+                    category=cat.category,
+                    subcategory=cat.subcategory,
+                    responsible_department=cat.responsible_department,
+                    description=cat.description,
+                    sensitive=cat.sensitive,
+                    identity_hiding=cat.identity_hiding,
+                    similarity_score=round(float(sim), 4),
+                )
+                for cat, sim in rows
+            ]
+
+        q = np.asarray(query_embedding, dtype=np.float32)
+        q_norm = np.linalg.norm(q)
+        if q_norm > 0:
+            q = q / q_norm
+        stmt = select(GrievanceCategory, CategoryEmbedding).join(
+            CategoryEmbedding, GrievanceCategory.category_id == CategoryEmbedding.category_id
+        )
+        if active_only:
+            stmt = stmt.where(GrievanceCategory.is_active.is_(True))
+        rows = self.session.execute(stmt).all()
+        scored: list[tuple[GrievanceCategory, float]] = []
+        for cat, emb in rows:
+            v = np.asarray(emb.embedding, dtype=np.float32)
+            v_norm = np.linalg.norm(v)
+            sim = float(np.dot(q, v / v_norm)) if v_norm > 0 else 0.0
+            scored.append((cat, sim))
+        scored.sort(key=lambda item: item[1], reverse=True)
+        return [
+            CategoryMatchCandidate(
+                category_id=cat.category_id,
+                category=cat.category,
+                subcategory=cat.subcategory,
+                responsible_department=cat.responsible_department,
+                description=cat.description,
+                sensitive=cat.sensitive,
+                identity_hiding=cat.identity_hiding,
+                similarity_score=round(float(sim), 4),
+            )
+            for cat, sim in scored[:top_k]
+        ]
