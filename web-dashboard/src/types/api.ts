@@ -122,6 +122,7 @@ export interface IntakeDraftResponse {
   submitted_grievance?: {
     grievance: GrievanceSummaryItem;
     triage_status: string;
+    follow_up_draft_id?: string | null;
     langfuse_trace_url: string | null;
   } | null;
   langfuse_trace_id: string | null;
