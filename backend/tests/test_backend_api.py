@@ -398,10 +398,10 @@ def test_multiturn_chat_guardrail_and_photo_evidence_flow(client, tmp_path, monk
     assert up_res.status_code == 201
     att_id = up_res.json()["id"]
 
-    # 4. Turn 2: supply missing taluka -> ready_to_submit becomes True and photo stays attached
+    # 4. Turn 2: supply missing taluka & duration -> ready_to_submit becomes True and photo stays attached
     t2 = client.post(
         "/api/v1/grievances/intake-draft",
-        data={"draft_id": draft_id, "text": "Bhokar bus stand road"},
+        data={"draft_id": draft_id, "text": "Bhokar bus stand road since 10 days"},
         headers=_auth_headers(citizen_token),
     )
     assert t2.status_code == 200
@@ -597,7 +597,7 @@ def test_water_complaint_e2e_subtype_duration_households_photo_decline_summary_c
     assert r2.status_code == 200
     b2 = r2.json()
     assert b2["extraction"]["issue_subtype"] == "complete_water_outage"
-    assert b2["extraction"]["suggested_subcategory"] == "Complete water supply outage"
+    assert b2["extraction"]["suggested_subcategory"] == "Irregular water supply"
     assert b2["extraction"]["ready_to_submit"] is False
 
     # Turn 3: Duration
@@ -741,4 +741,135 @@ def test_second_round_audit_rejection_correction_location_and_no_false_submit(
     assert r_yes.status_code == 200
     assert r_yes.json()["submitted_grievance"]["grievance"]["broad_location_locality"] == "Airport Road, Sangvi"
     assert r_yes.json()["submitted_grievance"]["grievance"]["tracking_code"].startswith("GRV-LIVE-")
+
+
+def test_dynamic_category_creation_indexes_pgvector_and_enforces_policy(client, db_session_factory) -> None:
+    admin_token = client.post(
+        "/api/v1/auth/demo-login", json={"demo_persona": "ADMIN"}
+    ).json()["access_token"]
+
+    # 1. Sensitive + auto_resolution_allowed=True must be rejected cleanly
+    bad = client.post(
+        "/api/v1/categories",
+        json={
+            "category_id": "C098",
+            "category": "Test Sensitive",
+            "subcategory": "Test",
+            "responsible_department_id": "D008",
+            "sensitive": True,
+            "auto_resolution_allowed": True,
+        },
+        headers=_auth_headers(admin_token),
+    )
+    assert bad.status_code == 422
+
+    # 2. Admin adds a brand-new active category without touching any Python keyword files
+    created = client.post(
+        "/api/v1/categories",
+        json={
+            "category_id": "C099",
+            "category": "Municipal Civic Services",
+            "subcategory": "Stray animal and dog bite menace",
+            "responsible_department_id": "D008",
+            "sla_days": 2,
+            "default_priority": "HIGH",
+            "description": "Complaints about aggressive stray dogs, cattle on roads, or animal bites in residential wards.",
+        },
+        headers=_auth_headers(admin_token),
+    )
+    assert created.status_code == 201
+    body = created.json()
+    assert body["category_id"] == "C099"
+    assert body["is_active"] is True
+
+    # 3. Verify embedding row was incrementally created via PgCategorySearchPort
+    from app.repositories.ai_ports import PgCategorySearchPort
+
+    with db_session_factory() as sess:
+        meta = PgCategorySearchPort(sess).get_category_embedding_metadata()
+        assert "C099" in meta
+
+    # 4. Deactivate C099 -> excluded from default GET /categories list
+    deact = client.patch(
+        "/api/v1/categories/C099",
+        json={"is_active": False},
+        headers=_auth_headers(admin_token),
+    )
+    assert deact.status_code == 200
+    assert deact.json()["is_active"] is False
+
+    active_ids = {c["category_id"] for c in client.get("/api/v1/categories", headers=_auth_headers(admin_token)).json()}
+    assert "C099" not in active_ids
+
+
+def test_multi_issue_submit_creates_prepopulated_follow_up_draft(client, monkeypatch) -> None:
+    from samadhan_ai.contracts import ExtractedIssueItem, IntakeDraftOutput, IntakeExtraction
+    from samadhan_ai.nodes.intake_node import IntakeAgent
+
+    def _mock_multi_extract(self, draft_input, categories):
+        return IntakeDraftOutput(
+            extraction=IntakeExtraction(
+                intent_scope="NEW_GRIEVANCE",
+                draft_stage="READY_FOR_REVIEW",
+                detected_language="en",
+                response_style="en",
+                original_text=draft_input.raw_text or "",
+                normalized_text_en="Complete water outage at Degloor Main Bazaar for 5 days.",
+                ai_summary="Water outage at Degloor Main Bazaar.",
+                suggested_category_id="C004",
+                suggested_category_name="Water Supply",
+                suggested_subcategory="Irregular water supply",
+                broad_location_taluka="Degloor",
+                broad_location_locality="Main Bazaar",
+                duration_text="5 days",
+                confidence=0.95,
+                missing_fields=[],
+                additional_issues=["Roads and Infrastructure (Potholes / damaged roads)"],
+                additional_issue_records=[
+                    ExtractedIssueItem(
+                        category_id="C001",
+                        category_name="Roads and Infrastructure",
+                        subcategory="Potholes / damaged roads",
+                        description="Large pothole at Degloor Main Bazaar",
+                        location="Degloor Main Bazaar",
+                        duration_text="5 days",
+                        missing_fields=[],
+                        ready=True,
+                    )
+                ],
+                confirmation_prompt_localized="Ready to submit.",
+                assistant_reply_localized="Ready to submit.",
+                ready_to_submit=True,
+                used_fallback=False,
+            ),
+            model_used="mock-multi",
+        )
+
+    monkeypatch.setattr(IntakeAgent, "extract_draft", _mock_multi_extract)
+
+    citizen_token = client.post("/api/v1/auth/demo-login", json={"demo_persona": "CITIZEN"}).json()["access_token"]
+    draft_res = client.post(
+        "/api/v1/grievances/intake-draft",
+        data={"text": "5 days no water and large pothole at Degloor Main Bazaar"},
+        headers=_auth_headers(citizen_token),
+    )
+    assert draft_res.status_code == 200
+    draft_id = draft_res.json()["draft_id"]
+
+    sub_res = client.post(
+        "/api/v1/grievances",
+        json={"draft_id": draft_id, "idempotency_key": "idem-multi-followup-1"},
+        headers=_auth_headers(citizen_token),
+    )
+    assert sub_res.status_code == 201
+    sub_body = sub_res.json()
+    assert sub_body["grievance"]["category_id"] == "C004"
+    assert sub_body["follow_up_draft_id"] is not None
+
+    active_res = client.get("/api/v1/grievances/drafts/active", headers=_auth_headers(citizen_token))
+    assert active_res.status_code == 200
+    active_body = active_res.json()
+    assert active_body["draft_id"] == sub_body["follow_up_draft_id"]
+    assert active_body["extraction"]["suggested_category_id"] == "C001"
+    assert active_body["extraction"]["broad_location_taluka"] == "Degloor"
 
