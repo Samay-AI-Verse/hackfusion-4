@@ -96,6 +96,8 @@ const MISSING_FIELD_LABELS: Record<string, string> = {
   broad_location_locality: "Locality or landmark",
   category: "Issue category",
   duration: "How long it has lasted",
+  duration_text: "How long it has lasted",
+  issue_subtype: "Exact issue type",
   affected_scope: "Who is affected",
 };
 
