@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { Bot, CheckCircle2, ExternalLink, ImagePlus, RotateCcw, Send, ShieldAlert, Trash2, User } from "lucide-react";
+import { Bot, CheckCircle2, ExternalLink, ImagePlus, Pencil, RotateCcw, Send, ShieldAlert, Trash2, User } from "lucide-react";
 import { api } from "@/lib/api";
 import { AppShell } from "@/components/AppShell";
 import { AttachmentGallery } from "@/components/AttachmentGallery";
@@ -39,6 +39,8 @@ export default function CitizenSubmitPage() {
   const router = useRouter();
   const categoriesQ = useQuery({ queryKey: ["categories"], queryFn: api.listCategories });
   const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const reviewCardRef = useRef<HTMLDivElement | null>(null);
+  const wasGateShownRef = useRef(false);
 
   const [uiLang, setUiLang] = useState<UILangPref>("auto");
   const [complaintText, setComplaintText] = useState("");
@@ -59,7 +61,11 @@ export default function CitizenSubmitPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [recoverableDraft, setRecoverableDraft] = useState<IntakeDraftResponse | null>(null);
+  const [isEditingReview, setIsEditingReview] = useState(false);
   const t = UI_STRINGS[uiLang === "auto" ? "en" : uiLang];
+
+  const getCraftedDescription = (ext: IntakeDraftResponse["extraction"]) =>
+    (ext.problem_understanding_summary || ext.ai_summary || ext.normalized_text_en || ext.original_text).trim();
 
   useEffect(() => {
     let active = true;
@@ -85,9 +91,10 @@ export default function CitizenSubmitPage() {
         : ""
     );
     setConfirmedLocality(res.extraction.broad_location_locality || "");
-    setConfirmedDesc(res.extraction.original_text);
+    setConfirmedDesc(getCraftedDescription(res.extraction));
     setAttachments(res.attachments || []);
     setForceShowGate(Boolean(res.extraction.ready_to_submit));
+    setIsEditingReview(false);
   };
 
   const handleResumeRecoverableDraft = () => {
@@ -124,6 +131,7 @@ export default function CitizenSubmitPage() {
   const handleResetChat = (nextLang: UILangPref = uiLang) => {
     setDraft(null);
     setForceShowGate(false);
+    setIsEditingReview(false);
     setAttachments([]);
     setPendingPhoto(null);
     setAudioBlob(null);
@@ -165,7 +173,7 @@ export default function CitizenSubmitPage() {
 
   const handleExtractDraft = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!complaintText.trim() && !audioBlob && !pendingPhoto) return;
+    if (loading || (!complaintText.trim() && !audioBlob && !pendingPhoto)) return;
     setError(null);
     setLoading(true);
 
@@ -218,7 +226,7 @@ export default function CitizenSubmitPage() {
             : ""
         );
         setConfirmedLocality(res.extraction.broad_location_locality || "");
-        setConfirmedDesc(res.extraction.original_text);
+        setConfirmedDesc(getCraftedDescription(res.extraction));
         if (res.attachments && res.attachments.length > 0) {
           setAttachments(res.attachments);
         }
@@ -247,7 +255,7 @@ export default function CitizenSubmitPage() {
   };
 
   const handleConfirmSubmit = async () => {
-    if (!draft?.draft_id) return;
+    if (loading || !draft?.draft_id) return;
     setError(null);
     setLoading(true);
     try {
@@ -272,8 +280,16 @@ export default function CitizenSubmitPage() {
   };
 
   const showConfirmationGate = Boolean(
-    draft?.draft_id && (draft.extraction.ready_to_submit || forceShowGate)
+    draft?.draft_id &&
+      (draft.extraction.ready_to_submit || draft.extraction.draft_stage === "READY_FOR_REVIEW" || forceShowGate)
   );
+
+  useEffect(() => {
+    if (showConfirmationGate && !wasGateShownRef.current) {
+      reviewCardRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+    wasGateShownRef.current = showConfirmationGate;
+  }, [showConfirmationGate]);
 
   return (
     <AppShell requiredRoles={["CITIZEN", "ADMIN"]}>
@@ -497,13 +513,24 @@ export default function CitizenSubmitPage() {
         </div>
 
         {showConfirmationGate && draft && (
-          <div className="rounded-2xl border border-blue-200 bg-white p-6 shadow-sm">
+          <div
+            ref={reviewCardRef}
+            className={`rounded-2xl border bg-white p-6 shadow-sm ${
+              draft.extraction.ready_to_submit ? "border-emerald-300 ring-1 ring-emerald-100" : "border-slate-200"
+            }`}
+          >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="h-5 w-5 text-blue-900" />
-                <h2 className="text-base font-semibold text-slate-900">
-                  Citizen Confirmation Gate (Turn {draft.turn_number})
-                </h2>
+              <div className="flex items-center gap-2.5">
+                <h2 className="text-base font-semibold text-slate-900">Grievance Review</h2>
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                    draft.extraction.ready_to_submit
+                      ? "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200"
+                      : "bg-amber-50 text-amber-800 ring-1 ring-amber-200"
+                  }`}
+                >
+                  {draft.extraction.ready_to_submit ? "Draft ready for review" : "Incomplete draft"}
+                </span>
               </div>
               <div className="flex items-center gap-3 text-xs text-slate-500">
                 <span>Model: {draft.model_used}</span>
@@ -542,108 +569,135 @@ export default function CitizenSubmitPage() {
 
             {draft.extraction.missing_fields.length > 0 && (
               <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-                Missing details detected: <strong>{draft.extraction.missing_fields.join(", ")}</strong>. Please complete below before submitting.
+                Missing details detected: <strong>{draft.extraction.missing_fields.join(", ")}</strong>. Click Edit complaint to complete before submitting.
               </div>
             )}
 
-            {(draft.extraction.suggested_subcategory || draft.extraction.duration_text || draft.extraction.affected_scope) && (
-              <div className="mt-3 flex flex-wrap gap-2 text-xs text-slate-700">
-                <span className="rounded-md bg-slate-100 px-2.5 py-1">
-                  <strong>Issue:</strong> {draft.extraction.suggested_subcategory}
-                </span>
-                {draft.extraction.citizen_provided_location && (
-                  <span className="rounded-md bg-slate-100 px-2.5 py-1">
-                    <strong>Location:</strong> {draft.extraction.citizen_provided_location}
-                  </span>
-                )}
-                {draft.extraction.duration_text && (
-                  <span className="rounded-md bg-slate-100 px-2.5 py-1">
-                    <strong>Duration:</strong> {draft.extraction.duration_text}
-                  </span>
-                )}
-                {draft.extraction.affected_scope && (
-                  <span className="rounded-md bg-slate-100 px-2.5 py-1">
-                    <strong>Impact:</strong> {draft.extraction.affected_scope}
-                  </span>
-                )}
-                <span className="rounded-md bg-slate-100 px-2.5 py-1">
-                  <strong>Evidence:</strong>{" "}
-                  {attachments.length > 0 || draft.extraction.evidence_status === "attached"
-                    ? "Attached"
-                    : "Not provided"}
-                </span>
+            <dl className="mt-4 divide-y divide-slate-100 text-sm">
+              <div className="py-2.5">
+                <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Category</dt>
+                <dd className="mt-0.5 font-medium text-slate-900">
+                  {categoriesQ.data?.find((c) => c.category_id === confirmedCatId)?.category || draft.extraction.suggested_category_name}
+                  {" → "}
+                  {categoriesQ.data?.find((c) => c.category_id === confirmedCatId)?.subcategory || draft.extraction.suggested_subcategory}
+                </dd>
               </div>
-            )}
-
-            <div className="mt-4 grid gap-4 md:grid-cols-2">
-              <div>
-                <label className="block text-xs font-medium text-slate-700">Category</label>
-                <select
-                  value={confirmedCatId}
-                  onChange={(e) => setConfirmedCatId(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                >
-                  {categoriesQ.data?.map((c) => (
-                    <option key={c.category_id} value={c.category_id}>
-                      {c.category_id} · {c.category} — {c.subcategory}
-                    </option>
-                  ))}
-                </select>
+              <div className="py-2.5">
+                <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Location</dt>
+                <dd className="mt-0.5 text-slate-900">
+                  {confirmedLocality && confirmedTaluka
+                    ? `${confirmedLocality} · ${confirmedTaluka}`
+                    : confirmedLocality || confirmedTaluka || draft.extraction.citizen_provided_location || "Not specified"}
+                </dd>
               </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700">Taluka</label>
-                <select
-                  value={confirmedTaluka}
-                  onChange={(e) => setConfirmedTaluka(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                >
-                  <option value="">Select Taluka...</option>
-                  {NANDED_TALUKAS.map((tal) => (
-                    <option key={tal} value={tal}>
-                      {tal}
-                    </option>
-                  ))}
-                </select>
+              <div className="py-2.5">
+                <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Duration</dt>
+                <dd className="mt-0.5 text-slate-900">{draft.extraction.duration_text || "Not specified (optional)"}</dd>
               </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700">Locality / Area</label>
-                <input
-                  value={confirmedLocality}
-                  onChange={(e) => setConfirmedLocality(e.target.value)}
-                  placeholder="Town, ward, or landmark"
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
+              <div className="py-2.5">
+                <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Impact</dt>
+                <dd className="mt-0.5 text-slate-900">
+                  {draft.extraction.affected_scope ||
+                    (draft.extraction.ready_to_submit ? "Not specified (optional)" : "Awaiting citizen clarification")}
+                </dd>
               </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700">Detected Language &amp; Urgency</label>
-                <input
-                  readOnly
-                  value={`${draft.extraction.detected_language.toUpperCase()} · ${draft.extraction.urgency} · ${draft.extraction.sentiment}`}
-                  className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600"
-                />
+              <div className="py-2.5">
+                <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Complaint Description</dt>
+                <dd className="mt-0.5 whitespace-pre-line text-slate-900">{confirmedDesc}</dd>
               </div>
-            </div>
-
-            <div className="mt-4">
-              <label className="block text-xs font-medium text-slate-700">Confirmed Description</label>
-              <textarea
-                rows={3}
-                value={confirmedDesc}
-                onChange={(e) => setConfirmedDesc(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm"
-              />
-            </div>
+              <div className="py-2.5">
+                <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Evidence</dt>
+                <dd className="mt-0.5 text-slate-900">
+                  {attachments.length > 0 ? `${attachments.length} photo(s) attached` : "Not provided"}
+                </dd>
+              </div>
+            </dl>
 
             <AttachmentGallery attachments={attachments} />
 
-            <div className="mt-5 flex justify-end gap-3">
+            {isEditingReview && (
+              <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                <div className="grid gap-4 md:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700">Category</label>
+                    <select
+                      value={confirmedCatId}
+                      onChange={(e) => setConfirmedCatId(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                    >
+                      {categoriesQ.data?.map((c) => (
+                        <option key={c.category_id} value={c.category_id}>
+                          {c.category_id} · {c.category} — {c.subcategory}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700">Taluka</label>
+                    <select
+                      value={confirmedTaluka}
+                      onChange={(e) => setConfirmedTaluka(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                    >
+                      <option value="">Select Taluka...</option>
+                      {NANDED_TALUKAS.map((tal) => (
+                        <option key={tal} value={tal}>
+                          {tal}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700">Locality / Area</label>
+                    <input
+                      value={confirmedLocality}
+                      onChange={(e) => setConfirmedLocality(e.target.value)}
+                      placeholder="Town, ward, or landmark"
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700">Detected Language &amp; Urgency</label>
+                    <input
+                      readOnly
+                      value={`${draft.extraction.detected_language.toUpperCase()} · ${draft.extraction.urgency} · ${draft.extraction.sentiment}`}
+                      className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-600"
+                    />
+                  </div>
+                </div>
+                <div className="mt-4">
+                  <label className="block text-xs font-medium text-slate-700">Complaint Description</label>
+                  <textarea
+                    rows={3}
+                    value={confirmedDesc}
+                    onChange={(e) => setConfirmedDesc(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2.5 text-sm"
+                  />
+                </div>
+              </div>
+            )}
+
+            <p className="mt-4 border-t border-slate-100 pt-3 text-xs text-slate-500">
+              Before submission, you can edit the category, location, and description. The original conversation is preserved for audit.
+            </p>
+
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => setIsEditingReview((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                {isEditingReview ? "Done editing" : "Edit complaint"}
+              </button>
               <button
                 type="button"
                 onClick={handleConfirmSubmit}
                 disabled={loading}
-                className="rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-5 py-2.5 text-sm font-medium text-white hover:bg-emerald-800 disabled:opacity-50"
               >
-                {loading ? "Submitting..." : t.submitFinal}
+                <CheckCircle2 className="h-4 w-4" />
+                {loading ? "Submitting..." : "Confirm & Submit"}
               </button>
             </div>
           </div>
