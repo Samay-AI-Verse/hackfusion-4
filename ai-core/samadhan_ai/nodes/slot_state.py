@@ -10,6 +10,7 @@ from samadhan_ai.contracts import (
     DepartmentRecord,
     ExtractedIssueItem,
     IntakeExtraction,
+    ResponseStyle,
 )
 
 # Fallback talukas ONLY used if caller omits DepartmentDirectoryPort completely
@@ -66,6 +67,7 @@ class AuthoritativeSlotState:
     evidence_status: str = "not_checked"
 
     additional_issue_records: list[ExtractedIssueItem] = field(default_factory=list)
+    confirmed_response_style: ResponseStyle | None = None
     missing_required_now: list[str] = field(default_factory=list)
     ready_to_submit: bool = False
     draft_stage: str = "COLLECTING"
@@ -119,6 +121,27 @@ def is_duration_noise(val: str | None) -> bool:
     return bool(_DURATION_ONLY_RE.fullmatch(val.strip()))
 
 
+_CONCRETE_RELATIVE_DURATIONS = (
+    "yesterday", "today", "tonight", "morning", "evening", "last night",
+    "kal", "aaj", "subah", "raat", "parso",
+    "काल", "आज", "सकाळ", "रात्री", "परवा", "कल", "सुबह", "रात",
+)
+
+
+def is_vague_duration(val: str | None) -> bool:
+    """Return True when duration has no number and no concrete relative day anchor (e.g. 'many days', 'bhto din')."""
+    if not val:
+        return False
+    cleaned = val.strip().lower()
+    if not cleaned:
+        return False
+    if re.search(r"\d", cleaned):
+        return False
+    if any(anchor in cleaned or anchor in val for anchor in _CONCRETE_RELATIVE_DURATIONS):
+        return False
+    return True
+
+
 def compute_missing_required(
     *,
     category_id: str,
@@ -130,10 +153,15 @@ def compute_missing_required(
     unmatched_flag: bool,
     skipped_optional: bool = False,
     category_obj: CategoryPolicyRecord | None = None,
+    issue_subtype: str | None = None,
 ) -> list[str]:
     missing: list[str] = []
     if len(combined_text.strip()) < 10 or (category_id == "C028" and unmatched_flag):
         missing.append("detailed_description")
+
+    # Water Supply (C004) needs subtype clarification (complete outage vs irregular vs low pressure)
+    if category_id == "C004" and not issue_subtype and not skipped_optional:
+        missing.append("issue_subtype")
 
     if not taluka or taluka == "Unspecified" or not taluka_verified:
         missing.append("broad_location_taluka")
@@ -154,7 +182,7 @@ def compute_missing_required(
     need_duration = (
         (category_id not in _SAFETY_OR_UNMATCHED_CATS)
         and not (category_obj and category_obj.sensitive)
-        and not duration_text
+        and (not duration_text or is_vague_duration(duration_text))
         and not skipped_optional
         and not missing
     )
@@ -181,15 +209,17 @@ def state_from_previous(
     issue_ok = bool(cat and prev.suggested_category_id != "C028" and not prev.unmatched_category_flag)
     loc_ok = bool(tal_canon and tal_ok and (loc or (cat and cat.sensitive)))
 
+    clean_duration = None if is_vague_duration(prev.duration_text) else prev.duration_text
     missing = compute_missing_required(
         category_id=prev.suggested_category_id,
         taluka=tal_canon,
         taluka_verified=tal_ok,
         locality=loc,
-        duration_text=prev.duration_text,
+        duration_text=clean_duration,
         combined_text=prev.original_text,
         unmatched_flag=prev.unmatched_category_flag,
         category_obj=cat,
+        issue_subtype=prev.issue_subtype,
     )
 
     return AuthoritativeSlotState(
@@ -204,14 +234,15 @@ def state_from_previous(
         confirmed_taluka=tal_canon,
         confirmed_locality=loc,
         confirmed_citizen_location=cit_loc,
-        duration_confirmed=bool(prev.duration_text),
-        confirmed_duration=prev.duration_text,
+        duration_confirmed=bool(clean_duration),
+        confirmed_duration=clean_duration,
         affected_scope_confirmed=bool(prev.affected_scope or prev.affected_households),
         confirmed_affected_scope=prev.affected_scope,
         confirmed_households=prev.affected_households,
         nearby_landmark=prev.nearby_landmark,
         evidence_status=prev.evidence_status,
         additional_issue_records=list(prev.additional_issue_records or []),
+        confirmed_response_style=prev.response_style,
         missing_required_now=missing,
         ready_to_submit=prev.ready_to_submit,
         draft_stage=prev.draft_stage,
@@ -263,6 +294,7 @@ def format_slot_checklist(state: AuthoritativeSlotState) -> str:
         f"evidence_status: {state.evidence_status}",
         f"missing_required_now: {state.missing_required_now}",
         f"next_question_focus: {next_focus}",
+        f"locked_response_style: {state.confirmed_response_style or 'auto'}",
         f"ready_to_submit: {str(state.ready_to_submit).lower()}",
         f"draft_stage: {state.draft_stage}",
         "locked_slot_rules:",

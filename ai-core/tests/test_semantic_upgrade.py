@@ -20,6 +20,7 @@ from samadhan_ai.nodes.slot_state import (
     build_valid_talukas,
     format_slot_checklist,
     is_duration_noise,
+    is_vague_duration,
     normalize_valid_taluka,
     state_from_previous,
 )
@@ -310,3 +311,76 @@ def test_unseen_eval_dataset_schema_and_offline_safety() -> None:
         if case.get("expected_intent_scope") == "OUT_OF_SCOPE":
             # Verified cleanly when LLM is live; fallback checks known patterns
             assert res.ready_to_submit is False
+
+
+def test_vague_duration_water_subtype_gate_and_style_lock() -> None:
+    assert is_vague_duration("many days") is True
+    assert is_vague_duration("bhto din see") is True
+    assert is_vague_duration("bahut din se") is True
+    assert is_vague_duration("4 days") is False
+    assert is_vague_duration("2 weeks") is False
+    assert is_vague_duration("kal se") is False
+
+    catalog = CsvCategoryCatalog().list_categories()
+    depts = CsvDepartmentDirectory().list_departments()
+    agent = IntakeAgent(
+        settings=AICoreSettings(groq_api_key="fake-groq-key", langfuse_public_key="", langfuse_secret_key=""),
+        langfuse=LangfuseManager(AICoreSettings()),
+    )
+
+    # Turn 1: Vague duration ("many days") + C004 without issue_subtype must stay CLARIFYING
+    vague_payload = _GroqIntakePayload(
+        intent_scope="NEW_GRIEVANCE",
+        response_style="hinglish",
+        suggested_category_id="C004",
+        issue_subtype=None,
+        issue_description="Water supply problem on Airport Road, Sangvi, Nanded.",
+        broad_location_taluka="Nanded",
+        broad_location_locality="Airport Road, Sangvi",
+        citizen_provided_location="Airport Road, Sangvi, Nanded",
+        duration_text="many days",
+        confidence=0.90,
+        assistant_reply_localized="Kripya batayein paani poori tarah band hai ya irregular hai aur kitne dinon se?",
+    )
+    with patch("langchain_groq.ChatGroq") as mock_groq:
+        mock_groq.return_value.with_structured_output.return_value.invoke.return_value = vague_payload
+        t1 = agent.extract_draft(
+            IntakeDraftInput(raw_text="bhto din see pani nai aarahe airport road sangvi nanded"),
+            categories=catalog,
+            departments=depts,
+        ).extraction
+    assert t1.duration_text is None
+    assert "issue_subtype" in t1.missing_fields
+    assert t1.ready_to_submit is False
+
+    # Turn 2: Short reply with subtype + concrete duration; even if LLM drifts to English prose, Hinglish style holds!
+    drift_payload = _GroqIntakePayload(
+        intent_scope="CLARIFY_GRIEVANCE",
+        response_style="en",
+        suggested_category_id="C004",
+        issue_subtype="complete_water_outage",
+        issue_description="Complete water stoppage at Airport Road, Sangvi, Nanded for 5 days.",
+        duration_text="5 days",
+        confidence=0.96,
+        assistant_reply_localized="Thanks for the details. We have noted the issue. Shall we proceed to submit the grievance?",
+    )
+    with patch("langchain_groq.ChatGroq") as mock_groq:
+        mock_groq.return_value.with_structured_output.return_value.invoke.return_value = drift_payload
+        t2 = agent.extract_draft(
+            IntakeDraftInput(
+                raw_text="bilkul band hai 5 din se",
+                conversation_history=[
+                    ChatTurn(role="citizen", text="bhto din see pani nai aarahe airport road sangvi nanded"),
+                    ChatTurn(role="assistant", text=t1.assistant_reply_localized),
+                ],
+                turn_number=2,
+                previous_extraction=t1,
+            ),
+            categories=catalog,
+            departments=depts,
+        ).extraction
+    assert t2.response_style == "hinglish"
+    assert t2.duration_text == "5 days"
+    assert t2.ready_to_submit is True
+    assert "shall we proceed" not in t2.assistant_reply_localized.lower()
+    assert "samajh gaya" in t2.assistant_reply_localized.lower()
