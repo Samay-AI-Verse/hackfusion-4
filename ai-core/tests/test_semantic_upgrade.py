@@ -1,0 +1,312 @@
+"""Verification tests for the Semantic, Multilingual, Slot-State-Driven Grievance Intelligence Upgrade."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from samadhan_ai.config import AICoreSettings
+from samadhan_ai.contracts import (
+    CategoryPolicyRecord,
+    ChatTurn,
+    DepartmentRecord,
+    IntakeDraftInput,
+)
+from samadhan_ai.nodes.intake_node import IntakeAgent, _GroqIntakePayload, _GroqIssueItem
+from samadhan_ai.nodes.slot_state import (
+    build_valid_talukas,
+    format_slot_checklist,
+    is_duration_noise,
+    normalize_valid_taluka,
+    state_from_previous,
+)
+from samadhan_ai.observability.langfuse_setup import LangfuseManager
+from samadhan_ai.rag.category_classifier import SemanticCategoryClassifier
+from samadhan_ai.rag.retriever import LocalMultilingualEncoder
+from tests.fakes import CsvCategoryCatalog, CsvDepartmentDirectory, Fake768Encoder
+
+
+def test_incremental_category_embedding_sync_and_inactive_exclusion() -> None:
+    catalog = CsvCategoryCatalog().list_categories()
+    depts = CsvDepartmentDirectory().list_departments()
+    classifier = SemanticCategoryClassifier(
+        encoder=Fake768Encoder(),
+        model_name="fake-768",
+        expected_dim=768,
+    )
+
+    # First sync indexes all 30 active categories
+    assert classifier.sync_categories(catalog, departments=depts) == len(catalog)
+    # Second sync skips unchanged categories (0 re-embeds)
+    assert classifier.sync_categories(catalog, departments=depts) == 0
+
+    # Updating 1 category description re-indexes ONLY that 1 category
+    updated = [
+        c.model_copy(update={"description": "Updated road pothole scope"}) if c.category_id == "C001" else c
+        for c in catalog
+    ]
+    assert classifier.sync_categories(updated, departments=depts) == 1
+
+    # Deactivating a category excludes it from retrieval candidates
+    with_inactive = [
+        c.model_copy(update={"is_active": False}) if c.category_id == "C001" else c
+        for c in updated
+    ]
+    cands, degraded = classifier.retrieve_candidates("potholes on road", with_inactive, departments=depts, top_k=5)
+    assert degraded is False
+    assert all(c.category_id != "C001" for c in cands)
+
+
+def test_category_classifier_degrades_gracefully_on_encoder_outage() -> None:
+    catalog = CsvCategoryCatalog().list_categories()
+    broken_encoder = MagicMock()
+    broken_encoder.encode_one.side_effect = RuntimeError("Model unavailable")
+    broken_encoder.encode_batch.side_effect = RuntimeError("Model unavailable")
+
+    classifier = SemanticCategoryClassifier(
+        encoder=broken_encoder,
+        model_name="broken-model",
+        expected_dim=768,
+    )
+    cands, degraded = classifier.retrieve_candidates("paani band hai", catalog, top_k=5)
+    assert degraded is True
+    assert cands == []
+
+
+def test_indic_sbert_retrieves_multilingual_and_dynamic_new_categories() -> None:
+    """Uses the real cached l3cube-pune/indic-sentence-similarity-sbert (768-dim) locally without network calls."""
+    catalog = CsvCategoryCatalog().list_categories()
+    depts = CsvDepartmentDirectory().list_departments()
+
+    # Add a brand-new unseen category dynamically (no keyword code anywhere!)
+    new_cat = CategoryPolicyRecord(
+        category_id="C099",
+        category="Municipal Civic Services",
+        subcategory="Stray animal and dog bite menace",
+        responsible_department_id="D008",
+        responsible_department="Municipal Administration",
+        default_assignee="Municipal Administration - Duty Officer",
+        sla_days=2,
+        sensitive=False,
+        identity_hiding=False,
+        default_priority="HIGH",
+        auto_resolution_allowed=True,
+        policy_note="Urgent stray animal control.",
+        description="Stray dogs biting residents, aggressive cattle on roads, rabies danger.",
+        is_active=True,
+    )
+    extended_catalog = [*catalog, new_cat]
+
+    encoder = LocalMultilingualEncoder(
+        model_name="l3cube-pune/indic-sentence-similarity-sbert",
+        expected_dim=768,
+    )
+    classifier = SemanticCategoryClassifier(
+        encoder=encoder,
+        model_name="l3cube-pune/indic-sentence-similarity-sbert",
+        expected_dim=768,
+    )
+
+    # 1. Dynamic new category retrieved semantically in Hinglish
+    cands_dog, degraded = classifier.retrieve_candidates(
+        "Hamare mohalle mein awara kutton ka aatank hai, ek bacche ko kaat liya",
+        extended_catalog,
+        departments=depts,
+        top_k=5,
+    )
+    assert degraded is False
+    assert any(c.category_id == "C099" for c in cands_dog)
+
+    # 2. Devanagari Marathi water issue
+    cands_mr, _ = classifier.retrieve_candidates(
+        "पाच दिवसांपासून नळाला पाणी येत नाही",
+        extended_catalog,
+        departments=depts,
+        top_k=5,
+    )
+    assert any(c.category_id in {"C003", "C004", "C005"} for c in cands_mr)
+
+    # 3. Devanagari Hindi drainage overflow
+    cands_hi, _ = classifier.retrieve_candidates(
+        "गटर का गंदा पानी सड़क पर बह रहा है",
+        extended_catalog,
+        departments=depts,
+        top_k=5,
+    )
+    assert any(c.category_id in {"C008", "C012"} for c in cands_hi)
+
+
+def test_dynamic_geography_and_authoritative_slot_checklist() -> None:
+    # Works for ANY district/taluka list from DepartmentDirectoryPort (not hardcoded Nanded)
+    pune_depts = [
+        DepartmentRecord(
+            department_id="D100",
+            department_name="Pune PWD",
+            service_scope="Roads",
+            jurisdiction_type="Taluka",
+            jurisdiction_talukas=["Baramati", "Haveli", "Maval"],
+            contact_email_demo="pwd@pune.invalid",
+            mock_webhook_id="wh-pune",
+        )
+    ]
+    talukas = build_valid_talukas(pune_depts)
+    assert talukas == ["Baramati", "Haveli", "Maval"]
+    assert normalize_valid_taluka("baramati", talukas) == ("Baramati", True)
+    assert normalize_valid_taluka("Nanded taluka", talukas) == ("Nanded", False)
+    assert is_duration_noise("from 5 days") is True
+    assert is_duration_noise("Airport Road") is False
+
+    # Slot checklist locks confirmed fields explicitly
+    catalog = CsvCategoryCatalog().list_categories()
+    prev = IntakeAgent(
+        AICoreSettings(groq_api_key=""),
+        LangfuseManager(AICoreSettings()),
+    ).extract_draft(
+        IntakeDraftInput(raw_text="Water supply completely stopped in Airport Road, Sangvi, Nanded"),
+        categories=catalog,
+    ).extraction
+    state = state_from_previous(prev, catalog, KNOWN_TALUKAS := build_valid_talukas(CsvDepartmentDirectory().list_departments()))
+    assert "Nanded" in KNOWN_TALUKAS
+    assert state.issue_confirmed is True
+    assert state.location_confirmed is True
+    assert state.duration_confirmed is False
+    assert "duration_text" in state.missing_required_now
+    checklist = format_slot_checklist(state)
+    assert "DO NOT re-ask issue/category" in checklist
+    assert "DO NOT re-ask taluka or locality" in checklist
+    assert "next_question_focus: duration_text" in checklist
+
+
+def test_live_llm_path_no_keyword_overrides_active_cat_validation_and_multi_issue() -> None:
+    """Tests IntakeAgent live path with mocked ChatGroq structured responses (deterministic CI)."""
+    catalog = CsvCategoryCatalog().list_categories()
+    depts = CsvDepartmentDirectory().list_departments()
+    classifier = SemanticCategoryClassifier(
+        encoder=Fake768Encoder(),
+        model_name="fake-768",
+        expected_dim=768,
+    )
+    agent = IntakeAgent(
+        settings=AICoreSettings(groq_api_key="fake-groq-key", langfuse_public_key="", langfuse_secret_key=""),
+        langfuse=LangfuseManager(AICoreSettings()),
+        category_classifier=classifier,
+    )
+
+    # 1. "Road par pani jama ho raha hai" stays ONE drainage issue (C008) without keyword multi-issue splitting
+    payload_single = _GroqIntakePayload(
+        intent_scope="NEW_GRIEVANCE",
+        response_style="hinglish",
+        suggested_category_id="C008",
+        issue_description="Blocked drainage causing waterlogging on Kinwat station road for 3 days.",
+        broad_location_taluka="Kinwat",
+        broad_location_locality="Station Road",
+        citizen_provided_location="Kinwat Station Road",
+        duration_text="3 days",
+        additional_issue_records=[],
+        confidence=0.93,
+        certainty_category="explicit",
+        certainty_location="explicit",
+        certainty_duration="explicit",
+        assistant_reply_localized="Samajh gaya, Kinwat Station Road par 3 din se pani jama hone ki samasya note kar li hai.",
+    )
+    with patch("langchain_groq.ChatGroq") as mock_groq:
+        mock_groq.return_value.with_structured_output.return_value.invoke.return_value = payload_single
+        out = agent.extract_draft(
+            IntakeDraftInput(raw_text="Road par pani jama ho raha hai, Kinwat station road pe 3 din se"),
+            categories=catalog,
+            departments=depts,
+        )
+    assert out.extraction.used_fallback is False
+    assert out.extraction.suggested_category_id == "C008"
+    assert out.extraction.additional_issues == []
+    assert out.extraction.ready_to_submit is True
+
+    # 2. Genuine multi-issue message populates independent additional_issue_records
+    payload_multi = _GroqIntakePayload(
+        intent_scope="NEW_GRIEVANCE",
+        response_style="marathi_roman",
+        suggested_category_id="C004",
+        issue_subtype="complete_water_outage",
+        issue_description="Complete water stoppage in Degloor Main Bazaar for 5 days.",
+        broad_location_taluka="Degloor",
+        broad_location_locality="Main Bazaar",
+        citizen_provided_location="Degloor Main Bazaar",
+        duration_text="5 days",
+        additional_issue_records=[
+            _GroqIssueItem(
+                category_id="C001",
+                description="Large pothole on road at Degloor Main Bazaar",
+                location="Degloor Main Bazaar",
+            )
+        ],
+        confidence=0.94,
+        assistant_reply_localized="Samajle, Degloor Main Bazaar madhil pani ani rastyachi samasya note keli ahe.",
+    )
+    with patch("langchain_groq.ChatGroq") as mock_groq:
+        mock_groq.return_value.with_structured_output.return_value.invoke.return_value = payload_multi
+        out_m = agent.extract_draft(
+            IntakeDraftInput(raw_text="Amchya area madhe Degloor Main Bazaar la 5 divas pani nahi ani road var motha khadda aahe"),
+            categories=catalog,
+            departments=depts,
+        )
+    assert out_m.extraction.suggested_category_id == "C004"
+    assert len(out_m.extraction.additional_issue_records) == 1
+    assert out_m.extraction.additional_issue_records[0].category_id == "C001"
+    assert "duration_text" in out_m.extraction.additional_issue_records[0].missing_fields
+
+    # 3. Fabricated/inactive category ID from LLM is rejected -> falls back safely to C028 + unmatched flag
+    payload_bad_cat = _GroqIntakePayload(
+        intent_scope="NEW_GRIEVANCE",
+        response_style="en",
+        suggested_category_id="C999_FAKE",
+        issue_description="Unknown category claim in Nanded Shivaji Nagar for 2 days.",
+        broad_location_taluka="Nanded",
+        broad_location_locality="Shivaji Nagar",
+        duration_text="2 days",
+        confidence=0.91,
+        assistant_reply_localized="Could you clarify which department handles this issue?",
+    )
+    with patch("langchain_groq.ChatGroq") as mock_groq:
+        mock_groq.return_value.with_structured_output.return_value.invoke.return_value = payload_bad_cat
+        out_bad = agent.extract_draft(
+            IntakeDraftInput(raw_text="Some unusual complaint in Shivaji Nagar Nanded for 2 days"),
+            categories=catalog,
+            departments=depts,
+        )
+    assert out_bad.extraction.suggested_category_id == "C028"
+    assert out_bad.extraction.unmatched_category_flag is True
+    assert out_bad.extraction.confidence <= 0.55
+    assert out_bad.extraction.ready_to_submit is False
+
+    # 4. API failure falls back cleanly with used_fallback=True and clear model_used label
+    with patch("langchain_groq.ChatGroq") as mock_groq:
+        mock_groq.return_value.with_structured_output.return_value.invoke.side_effect = TimeoutError("Groq timeout")
+        out_fb = agent.extract_draft(
+            IntakeDraftInput(raw_text="Water leakage in Bhokar bus stand for 2 days"),
+            categories=catalog,
+            departments=depts,
+        )
+    assert out_fb.extraction.used_fallback is True
+    assert "deterministic-fallback" in out_fb.model_used
+    assert "TimeoutError" in out_fb.model_used
+
+
+def test_unseen_eval_dataset_schema_and_offline_safety() -> None:
+    eval_path = Path(__file__).resolve().parents[3] / "Data" / "eval" / "unseen_multilingual_eval.json"
+    data = json.loads(eval_path.read_text(encoding="utf-8"))
+    assert len(data["cases"]) >= 14
+
+    catalog = CsvCategoryCatalog().list_categories()
+    agent = IntakeAgent(
+        settings=AICoreSettings(groq_api_key=""),
+        langfuse=LangfuseManager(AICoreSettings()),
+    )
+    for case in data["cases"]:
+        res = agent.extract_draft(IntakeDraftInput(raw_text=case["input_text"]), categories=catalog).extraction
+        assert res.suggested_category_id in {c.category_id for c in catalog}
+        if case.get("expected_intent_scope") == "OUT_OF_SCOPE":
+            # Verified cleanly when LLM is live; fallback checks known patterns
+            assert res.ready_to_submit is False

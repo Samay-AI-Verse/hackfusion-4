@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 from datetime import datetime, timezone
 from typing import Any
 
@@ -27,6 +28,7 @@ from samadhan_ai.nodes.intel_node import IntelligenceRunner
 from samadhan_ai.observability.langfuse_setup import LangfuseManager
 from samadhan_ai.observability.pii_redactor import sanitize_trace_metadata
 from samadhan_ai.policy.policy_gate import PolicyGate
+from samadhan_ai.rag.category_classifier import SemanticCategoryClassifier
 from samadhan_ai.rag.retriever import GrievanceRetriever, TextEncoderPort
 from samadhan_ai.sla.risk_calculator import SLARiskCalculator
 from samadhan_ai.tools.action_tools import IdempotentActionTools
@@ -44,6 +46,7 @@ class SamadhanAIEngine:
         dispatcher_port: Any,
         encoder: TextEncoderPort | None = None,
         checkpointer: Any | None = None,
+        category_search_port: Any | None = None,
     ) -> None:
         self.settings = settings
         self.catalog_port = catalog_port
@@ -52,8 +55,18 @@ class SamadhanAIEngine:
         self.dispatcher_port = dispatcher_port
 
         self.langfuse = LangfuseManager(settings)
-        self.intake_agent = IntakeAgent(settings=settings, langfuse=self.langfuse)
         self.retriever = GrievanceRetriever(vector_port=vector_port, settings=settings, encoder=encoder)
+        self.category_classifier = SemanticCategoryClassifier(
+            encoder=self.retriever.encoder,
+            model_name=settings.embedding_model,
+            expected_dim=settings.embedding_dim,
+            category_search_port=category_search_port,
+        )
+        self.intake_agent = IntakeAgent(
+            settings=settings,
+            langfuse=self.langfuse,
+            category_classifier=self.category_classifier,
+        )
         self.policy_gate = PolicyGate(catalog=catalog_port, departments=department_port, settings=settings)
         self.sla_calculator = SLARiskCalculator(vector_port=vector_port)
         self.action_tools = IdempotentActionTools(dispatcher=dispatcher_port, departments=department_port)
@@ -75,6 +88,18 @@ class SamadhanAIEngine:
 
     def extract_intake_draft(self, draft_input: IntakeDraftInput) -> IntakeDraftOutput:
         categories = self.catalog_port.list_categories()
+        params = inspect.signature(self.intake_agent.extract_draft).parameters
+        if "departments" in params:
+            departments = (
+                self.department_port.list_departments()
+                if hasattr(self.department_port, "list_departments")
+                else None
+            )
+            return self.intake_agent.extract_draft(
+                draft_input=draft_input,
+                categories=categories,
+                departments=departments,
+            )
         return self.intake_agent.extract_draft(draft_input=draft_input, categories=categories)
 
     def _build_run_config(self, thread_id: str, tracking_code: str, sensitive: bool = False) -> tuple[dict[str, Any], Any | None]:
