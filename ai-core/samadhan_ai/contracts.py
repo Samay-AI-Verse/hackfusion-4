@@ -35,6 +35,40 @@ class CategoryPolicyRecord(BaseModel):
     default_priority: PriorityLevel
     auto_resolution_allowed: bool
     policy_note: str
+    description: str | None = None
+    is_active: bool = True
+
+
+class CategoryMatchCandidate(BaseModel):
+    category_id: str
+    category: str
+    subcategory: str
+    responsible_department: str
+    description: str | None = None
+    sensitive: bool = False
+    identity_hiding: bool = False
+    similarity_score: float = Field(ge=-1.0, le=1.0)
+
+
+class CategoryEmbeddingRecord(BaseModel):
+    category_id: str
+    embedding: list[float]
+    embedding_model: str
+    embedding_version: str = "v1"
+    content_hash: str
+    content_for_embedding: str
+
+
+class ExtractedIssueItem(BaseModel):
+    category_id: str = "C028"
+    category_name: str = "District Coordination"
+    subcategory: str = ""
+    issue_subtype: str | None = None
+    description: str = ""
+    location: str | None = None
+    duration_text: str | None = None
+    missing_fields: list[str] = Field(default_factory=list)
+    ready: bool = False
 
 
 class DepartmentRecord(BaseModel):
@@ -84,11 +118,13 @@ class IntakeExtraction(BaseModel):
     suggested_category_name: str = "District Coordination"
     suggested_subcategory: str = ""
     issue_subtype: str | None = None
+    broad_location_district: str | None = None
     broad_location_taluka: str | None = None
     broad_location_locality: str | None = None
     citizen_provided_location: str | None = None
     duration_text: str | None = None
     affected_scope: str | None = None
+    affected_households: str | None = None
     nearby_landmark: str | None = None
     evidence_status: Literal["not_checked", "attached", "unavailable"] = "not_checked"
     urgency: PriorityLevel = "MEDIUM"
@@ -96,17 +132,50 @@ class IntakeExtraction(BaseModel):
     confidence: float = Field(default=0.0, ge=0.0, le=1.0)
     missing_fields: list[str] = Field(default_factory=list)
     needs_essential_clarification: bool = False
+    clarification_required: bool = False
+    clarification_reason: str | None = None
     clarifying_question: str | None = None
     correction_detected: bool = False
     contradiction_needs_clarification: bool = False
     additional_issues: list[str] = Field(default_factory=list)
+    additional_issue_records: list[ExtractedIssueItem] = Field(default_factory=list)
+    certainty_map: dict[str, Literal["explicit", "inferred", "missing"]] = Field(default_factory=dict)
     safety_advisory: str | None = None
     unmatched_category_flag: bool = False
-    confirmation_prompt_localized: str = ""
-    assistant_reply_localized: str = ""
+    confirmation_prompt_localized: str | None = ""
+    assistant_reply_localized: str | None = ""
     ready_to_submit: bool = True
     tracking_code_mentioned: str | None = None
     used_fallback: bool = False
+
+    @field_validator(
+        "original_text",
+        "normalized_text_en",
+        "ai_summary",
+        "problem_understanding_summary",
+        "suggested_subcategory",
+        "confirmation_prompt_localized",
+        "assistant_reply_localized",
+        mode="before",
+    )
+    @classmethod
+    def _coerce_null_strings(cls, v: Any) -> str:
+        return "" if v is None else str(v)
+
+    @field_validator("certainty_map", mode="before")
+    @classmethod
+    def _coerce_null_certainty_map(cls, v: Any) -> dict[str, str]:
+        if v is None or not isinstance(v, dict):
+            return {}
+        allowed = {"explicit", "inferred", "missing"}
+        return {str(k): (val if val in allowed else "inferred") for k, val in v.items()}
+
+    @field_validator("additional_issue_records", mode="before")
+    @classmethod
+    def _coerce_null_issue_records(cls, v: Any) -> list[Any]:
+        if v is None or not isinstance(v, list):
+            return []
+        return v
 
     @field_validator("missing_fields", "additional_issues", mode="before")
     @classmethod
