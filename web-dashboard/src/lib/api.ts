@@ -123,8 +123,14 @@ export const api = {
     confirmed_taluka?: string;
     confirmed_locality?: string;
     confirmed_description?: string;
+    create_follow_up_draft?: boolean;
   }) =>
-    apiFetch<{ grievance: GrievanceSummaryItem; triage_status: string; langfuse_trace_url: string | null }>(
+    apiFetch<{
+      grievance: GrievanceSummaryItem;
+      triage_status: string;
+      follow_up_draft_id?: string | null;
+      langfuse_trace_url: string | null;
+    }>(
       "/grievances",
       { method: "POST", body: JSON.stringify(payload) }
     ),
