@@ -76,8 +76,35 @@ class GrievanceCategory(Base):
     default_priority: Mapped[str] = mapped_column(String(24), nullable=False)
     auto_resolution_allowed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     policy_note: Mapped[str] = mapped_column(Text, nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
     department: Mapped[Department] = relationship(back_populates="categories")
+
+
+class CategoryEmbedding(Base):
+    __tablename__ = "category_embeddings"
+    __table_args__ = (
+        Index(
+            "ix_category_embeddings_hnsw",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_with={"m": 16, "ef_construction": 64},
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+        ),
+    )
+
+    category_id: Mapped[str] = mapped_column(
+        String(16), ForeignKey("grievance_categories.category_id", ondelete="CASCADE"), primary_key=True
+    )
+    embedding: Mapped[list[float]] = mapped_column(Vector(EMBEDDING_DIM), nullable=False)
+    embedding_model: Mapped[str] = mapped_column(String(160), nullable=False)
+    embedding_version: Mapped[str] = mapped_column(String(32), nullable=False, default="v1")
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    content_for_embedding: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
 
 
 class User(Base):
