@@ -46,6 +46,7 @@ from samadhan_ai.nodes.slot_state import (
     is_duration_noise,
     is_vague_duration,
     normalize_valid_taluka,
+    sanitize_locality,
     state_from_previous,
 )
 from samadhan_ai.observability.langfuse_setup import LangfuseManager
@@ -386,7 +387,7 @@ class IntakeAgent:
             "2. CATEGORY SELECTION (STRICT MASTER IDs): Choose suggested_category_id ONLY from the active category catalog below. If no active category fits OR you are uncertain, set unmatched_category_flag=true, confidence <= 0.55, and clarification_required=true. NEVER invent category IDs or subcategories. For Water Supply (C004): ONLY set issue_subtype ('complete_water_outage' | 'irregular_water_supply' | 'low_water_pressure') when the citizen specifies whether water is completely stopped, irregular, or low pressure; if they only say 'paani nahi aa raha', keep issue_subtype=null and ask once.\n"
             "3. GEOGRAPHY EXTRACTION: Valid jurisdiction talukas/cities are: "
             + ", ".join(valid_talukas)
-            + ". Always output broad_location_taluka using the exact English canonical spelling from that list even if the citizen wrote Devanagari (e.g. 'नांदेड' -> 'Nanded', 'अर्धापुर' -> 'Ardhapur'). Extract district (if stated), locality, and exact citizen_provided_location (preserving neighborhood names, never inventing 'Nanded taluka'). NEVER confuse durations like 'from 5 days' with a location. If outside valid jurisdictions or ambiguous, ask clarification.\n"
+            + ". Always output broad_location_taluka using the exact English canonical spelling from that list even if the citizen wrote Devanagari (e.g. 'नांदेड' -> 'Nanded', 'अर्धापुर' -> 'Ardhapur'). Extract district (if stated), locality, and exact citizen_provided_location (preserving neighborhood names, never inventing 'Nanded taluka'). If the citizen only gives a city/taluka/district (e.g. 'Nanded', 'nanded me he') or a generic phrase like 'hamri gali'/'my street' without a specific colony, road, ward, or landmark, keep broad_location_locality=null, set clarification_required=true, and ask which exact area/road/colony inside that taluka is affected. NEVER confuse durations like 'from 5 days' with a location. If outside valid jurisdictions or ambiguous, ask clarification.\n"
             "4. AUTHORITATIVE SLOT CHECKLIST: Strictly obey <slot_checklist>. NEVER re-ask locked/confirmed fields! Ask ONLY ONE concise natural question for `next_question_focus`. If the citizen corrects a previous detail, set correction_detected=true and update only the corrected field.\n"
             "5. CONTEXTUAL SHORT REPLIES & ACTIONS: Interpret short replies ('yes', 'aage badho', 'confirm', 'no', 'summary', 'skip', 'nahi hai', 'kal se') using conversation context:\n"
             "   - When ready_to_submit is already true in <slot_checklist> and citizen agrees to submit/proceed ('yes', 'aage badho', 'submit kar do'), set live_action='CONFIRM_SUBMISSION'.\n"
@@ -653,36 +654,46 @@ class IntakeAgent:
                     preserved_taluka = slot_state.confirmed_taluka or llm_taluka
                     taluka_verified = bool(slot_state.confirmed_taluka) or llm_taluka_ok
 
-                llm_locality = None if is_duration_noise(parsed.broad_location_locality) else (parsed.broad_location_locality or "").strip() or None
+                llm_locality = sanitize_locality(
+                    parsed.broad_location_locality,
+                    taluka=preserved_taluka,
+                    valid_talukas=valid_talukas,
+                )
+                if parsed.broad_location_locality and not llm_locality:
+                    validation_errors.append(f"generic_locality_rejected:{parsed.broad_location_locality}")
+
                 llm_cit_loc = None if is_duration_noise(parsed.citizen_provided_location) else (parsed.citizen_provided_location or "").strip() or None
                 if llm_cit_loc:
                     llm_cit_loc = strip_unwanted_apologies(llm_cit_loc)
                 if not llm_locality and llm_cit_loc:
-                    if preserved_taluka and preserved_taluka != "Unspecified":
-                        import re as _re
+                    llm_locality = sanitize_locality(
+                        llm_cit_loc,
+                        taluka=preserved_taluka,
+                        valid_talukas=valid_talukas,
+                    )
+                if llm_cit_loc and not sanitize_locality(llm_cit_loc, taluka=preserved_taluka, valid_talukas=valid_talukas):
+                    # Do not store taluka-only filler phrases like "nanded me he" as a detailed citizen location
+                    llm_cit_loc = preserved_taluka if taluka_verified else None
 
-                        derived = _re.sub(
-                            rf"\b{_re.escape(preserved_taluka)}\b",
-                            "",
-                            llm_cit_loc,
-                            flags=_re.IGNORECASE,
-                        ).strip(" ,.-")
-                        if derived:
-                            llm_locality = _re.sub(r"\s{2,}", " ", derived).strip(" ,.-")
-                    elif len(llm_cit_loc) >= 3:
-                        llm_locality = llm_cit_loc
-
+                slot_loc = sanitize_locality(
+                    slot_state.confirmed_locality,
+                    taluka=preserved_taluka,
+                    valid_talukas=valid_talukas,
+                )
                 if taluka_changed:
                     preserved_locality = llm_locality
                     preserved_cit_loc = llm_cit_loc or preserved_taluka
                 elif parsed.correction_detected and (llm_locality or llm_cit_loc):
-                    preserved_locality = llm_locality or slot_state.confirmed_locality
+                    preserved_locality = llm_locality or slot_loc
                     preserved_cit_loc = llm_cit_loc or slot_state.confirmed_citizen_location
                 else:
-                    preserved_locality = llm_locality or slot_state.confirmed_locality
+                    preserved_locality = llm_locality or slot_loc
                     if llm_cit_loc and (
                         not slot_state.confirmed_citizen_location
-                        or len(llm_cit_loc) > len(slot_state.confirmed_citizen_location)
+                        or (
+                            llm_cit_loc != preserved_taluka
+                            and len(llm_cit_loc) > len(slot_state.confirmed_citizen_location)
+                        )
                     ):
                         preserved_cit_loc = llm_cit_loc
                     else:
@@ -781,7 +792,36 @@ class IntakeAgent:
                 )
                 ready_asks_yesno = bool(
                     ready
-                    and any(p in reply.lower() for p in ("submit karna chahenge", "shall we proceed", "would you like to submit", "confirm and submit? (yes"))
+                    and any(
+                        p in reply.lower()
+                        for p in (
+                            "submit karna chahenge",
+                            "submit karna hai",
+                            "submit karein",
+                            "submit kar do",
+                            "aage badh sakte hain",
+                            "shall we proceed",
+                            "would you like to submit",
+                            "confirm and submit? (yes",
+                        )
+                    )
+                )
+                premature_ready_reply = bool(
+                    (not ready)
+                    and any(
+                        p in reply.lower()
+                        for p in (
+                            "submit karna",
+                            "aage badh sakte",
+                            "record ho gayi",
+                            "note kar li",
+                            "darj ho gayi",
+                            "grievance review",
+                            "ready for review",
+                            "shall we proceed",
+                            "would you like to submit",
+                        )
+                    )
                 )
                 repeated_prev_clarify = bool(
                     not ready
@@ -790,7 +830,7 @@ class IntakeAgent:
                     and reply
                     and prev.assistant_reply_localized.strip().lower() == reply.strip().lower()
                 )
-                if not reply or english_drift_on_ready or ready_asks_yesno or repeated_prev_clarify:
+                if not reply or english_drift_on_ready or ready_asks_yesno or premature_ready_reply or repeated_prev_clarify:
                     reply = (
                         confirm_prompt
                         if ready

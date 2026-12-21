@@ -121,6 +121,54 @@ def is_duration_noise(val: str | None) -> bool:
     return bool(_DURATION_ONLY_RE.fullmatch(val.strip()))
 
 
+_LOCALITY_FILLER_TOKENS = {
+    "in", "at", "on", "of", "the", "my", "our", "near", "from", "this", "area",
+    "locality", "location", "place", "city", "town", "village", "district",
+    "taluka", "tahsil", "tehsil", "street", "road", "lane", "gali", "galli",
+    "mohalla", "ward", "colony", "unspecified", "unknown", "none", "null", "na",
+    "me", "mein", "hai", "he", "hi", "ho", "ka", "ki", "ke", "se", "see",
+    "hamri", "hamree", "hamari", "hamara", "humara", "meri", "mere", "apni", "apne",
+    "madhe", "madhye", "ahe", "aahe", "majhya", "mazya", "bhi",
+    "में", "है", "से", "का", "की", "के", "जिल्हा", "तालुका", "शहर", "परिसर", "गल्ली", "गली",
+    "मोहल्ला", "इलाका", "एरिया", "क्षेत्र", "भाग", "मध्ये", "आहे",
+}
+
+
+def sanitize_locality(
+    raw_locality: str | None,
+    taluka: str | None = None,
+    valid_talukas: list[str] | None = None,
+) -> str | None:
+    """Reject duration strings, taluka-only echoes, and generic phrases like 'nanded me he' or 'hamri gali'."""
+    if not raw_locality:
+        return None
+    cleaned = raw_locality.strip(" ,.-")
+    if not cleaned or is_duration_noise(cleaned):
+        return None
+    low = cleaned.lower()
+    if low in {"unspecified", "unknown", "not specified", "not provided", "n/a", "na", "none", "null"}:
+        return None
+    if re.search(r"\d", cleaned):
+        return cleaned
+
+    taluka_tokens: set[str] = set()
+    if taluka and taluka != "Unspecified":
+        taluka_tokens.update(re.findall(r"[a-z0-9\u0900-\u097f]+", taluka.lower()))
+    for t in valid_talukas or []:
+        taluka_tokens.update(re.findall(r"[a-z0-9\u0900-\u097f]+", t.lower()))
+
+    tokens = re.findall(r"[a-z0-9\u0900-\u097f]+", low)
+    if not tokens:
+        return None
+    meaningful = [
+        tok for tok in tokens
+        if tok not in _LOCALITY_FILLER_TOKENS and tok not in taluka_tokens
+    ]
+    if not meaningful:
+        return None
+    return cleaned
+
+
 _CONCRETE_RELATIVE_DURATIONS = (
     "yesterday", "today", "tonight", "morning", "evening", "last night",
     "kal", "aaj", "subah", "raat", "parso",
@@ -171,7 +219,7 @@ def compute_missing_required(
         bool(taluka)
         and taluka != "Unspecified"
         and taluka_verified
-        and not locality
+        and not sanitize_locality(locality, taluka=taluka)
         and not skipped_optional
         and not (category_obj and category_obj.sensitive)
         and category_id not in _SAFETY_OR_UNMATCHED_CATS
@@ -203,7 +251,7 @@ def state_from_previous(
     cat_map = {c.category_id: c for c in categories if c.is_active}
     cat = cat_map.get(prev.suggested_category_id)
     tal_canon, tal_ok = normalize_valid_taluka(prev.broad_location_taluka, valid_talukas)
-    loc = None if is_duration_noise(prev.broad_location_locality) else prev.broad_location_locality
+    loc = sanitize_locality(prev.broad_location_locality, taluka=tal_canon, valid_talukas=valid_talukas)
     cit_loc = None if is_duration_noise(prev.citizen_provided_location) else prev.citizen_provided_location
 
     issue_ok = bool(cat and prev.suggested_category_id != "C028" and not prev.unmatched_category_flag)
