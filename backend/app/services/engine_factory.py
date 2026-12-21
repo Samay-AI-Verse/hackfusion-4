@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import logging
 from functools import lru_cache
-from typing import Any
+from typing import Any, cast
 
 from langgraph.checkpoint.memory import MemorySaver
 from sqlalchemy.orm import Session
 
 from app.core.config import BackendSettings
 from app.repositories.ai_ports import (
+    PgCategorySearchPort,
     PgVectorSearchPort,
     SqlAlchemyActionDispatcherPort,
     SqlAlchemyCategoryCatalogPort,
@@ -51,12 +52,17 @@ def get_checkpointer(settings: BackendSettings) -> Any:
         return _shared_postgres_checkpointer
     try:
         from langgraph.checkpoint.postgres import PostgresSaver
+        from psycopg import Connection
+        from psycopg.rows import dict_row
         from psycopg_pool import ConnectionPool
 
-        pool = ConnectionPool(
-            conninfo=settings.checkpointer_database_url,
-            max_size=10,
-            kwargs={"autocommit": True, "prepare_threshold": 0},
+        pool = cast(
+            "ConnectionPool[Connection[dict[str, Any]]]",
+            ConnectionPool(
+                conninfo=settings.checkpointer_database_url,
+                max_size=10,
+                kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row},
+            ),
         )
         saver = PostgresSaver(pool)
         saver.setup()
@@ -97,4 +103,5 @@ def build_ai_engine(session: Session, settings: BackendSettings) -> SamadhanAIEn
         ),
         encoder=get_shared_encoder(settings),
         checkpointer=get_checkpointer(settings),
+        category_search_port=PgCategorySearchPort(session),
     )

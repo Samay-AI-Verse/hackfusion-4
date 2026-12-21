@@ -156,7 +156,9 @@ def create_intake_draft(
     prior_history: list[dict] = []
     turn_number = 1
     if draft_id is not None:
-        existing_draft = session.get(GrievanceDraft, draft_id)
+        existing_draft = session.scalar(
+            select(GrievanceDraft).where(GrievanceDraft.id == draft_id).with_for_update()
+        )
         if existing_draft is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Draft not found.")
         if existing_draft.citizen_id != actor.id:
@@ -390,8 +392,10 @@ def submit_grievance(
             langfuse_trace_url=engine.langfuse.build_trace_url(existing.langfuse_trace_id),
         )
 
-    # 2. Validate Draft ownership & expiry
-    draft = session.get(GrievanceDraft, req.draft_id)
+    # 2. Validate Draft ownership & expiry (row-locked on Postgres to serialize concurrent submits)
+    draft = session.scalar(
+        select(GrievanceDraft).where(GrievanceDraft.id == req.draft_id).with_for_update()
+    )
     if draft is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Draft not found.")
     if draft.citizen_id != actor.id:
@@ -579,6 +583,63 @@ def submit_grievance(
     for att in session.scalars(select(GrievanceAttachment).where(GrievanceAttachment.draft_id == draft.id)).all():
         att.grievance_id = grv.id
 
+    follow_up_draft_id: uuid.UUID | None = None
+    if req.create_follow_up_draft and extraction.additional_issue_records:
+        sec = extraction.additional_issue_records[0]
+        sec_cat = session.get(GrievanceCategory, sec.category_id)
+        if sec_cat is not None and sec_cat.is_active:
+            sec_ready = bool(sec.ready and taluka != "Unspecified" and locality)
+            sec_msg = (
+                f"Primary grievance {tracking_code} submitted. Follow-up draft pre-filled for your secondary issue "
+                f"({sec_cat.category} → {sec_cat.subcategory}) at {locality}, {taluka}."
+            )
+            sec_ext = IntakeExtraction(
+                intent_scope="NEW_GRIEVANCE",
+                draft_stage="READY_FOR_REVIEW" if sec_ready else "CLARIFYING",
+                detected_language=extraction.detected_language,
+                response_style=extraction.response_style,
+                original_text=sec.description,
+                normalized_text_en=sec.description,
+                ai_summary=sec.description,
+                problem_understanding_summary=sec.description,
+                suggested_category_id=sec_cat.category_id,
+                suggested_category_name=sec_cat.category,
+                suggested_subcategory=sec_cat.subcategory,
+                issue_subtype=sec.issue_subtype,
+                broad_location_district=extraction.broad_location_district,
+                broad_location_taluka=taluka if taluka != "Unspecified" else None,
+                broad_location_locality=locality,
+                citizen_provided_location=sec.location or extraction.citizen_provided_location,
+                duration_text=sec.duration_text,
+                urgency=sec_cat.default_priority,  # type: ignore[arg-type]
+                sentiment=extraction.sentiment,
+                confidence=extraction.confidence,
+                missing_fields=list(sec.missing_fields),
+                needs_essential_clarification=not sec_ready,
+                clarification_required=not sec_ready,
+                assistant_reply_localized=sec_msg,
+                confirmation_prompt_localized=sec_msg,
+                ready_to_submit=sec_ready,
+                used_fallback=extraction.used_fallback,
+            )
+            follow_up = GrievanceDraft(
+                citizen_id=actor.id,
+                raw_input_text=sec.description,
+                detected_language=extraction.detected_language,
+                extracted_json=sec_ext.model_dump(mode="json"),
+                missing_fields=list(sec.missing_fields),
+                conversation_history=[
+                    {"role": "assistant", "text": sec_msg, "timestamp": now.isoformat()}
+                ],
+                turn_count=1,
+                ai_confidence=extraction.confidence,
+                status="DRAFT",
+                expires_at=now + timedelta(hours=24),
+            )
+            session.add(follow_up)
+            session.flush()
+            follow_up_draft_id = follow_up.id
+
     session.commit()
     session.refresh(grv)
 
@@ -590,6 +651,7 @@ def submit_grievance(
         similar_cases=triage_out.similar_cases,
         duplicate_candidates=triage_out.duplicate_candidates,
         evidence_summary=triage_out.evidence_summary,
+        follow_up_draft_id=follow_up_draft_id,
         langfuse_trace_url=triage_out.langfuse_trace_url,
     )
 
