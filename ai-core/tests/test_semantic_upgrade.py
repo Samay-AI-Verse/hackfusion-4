@@ -22,6 +22,7 @@ from samadhan_ai.nodes.slot_state import (
     is_duration_noise,
     is_vague_duration,
     normalize_valid_taluka,
+    sanitize_locality,
     state_from_previous,
 )
 from samadhan_ai.observability.langfuse_setup import LangfuseManager
@@ -384,3 +385,96 @@ def test_vague_duration_water_subtype_gate_and_style_lock() -> None:
     assert t2.ready_to_submit is True
     assert "shall we proceed" not in t2.assistant_reply_localized.lower()
     assert "samajh gaya" in t2.assistant_reply_localized.lower()
+
+
+def test_city_only_locality_guard_and_no_optional_street_shortcut() -> None:
+    valid_talukas = ["Nanded", "Bhokar", "Degloor"]
+    assert sanitize_locality("nanded me he", taluka="Nanded", valid_talukas=valid_talukas) is None
+    assert sanitize_locality("Nanded", taluka="Nanded", valid_talukas=valid_talukas) is None
+    assert sanitize_locality("Nanded district", taluka="Nanded", valid_talukas=valid_talukas) is None
+    assert sanitize_locality("hamree gali me", taluka="Nanded", valid_talukas=valid_talukas) is None
+    assert sanitize_locality("my street", taluka="Nanded", valid_talukas=valid_talukas) is None
+    assert sanitize_locality("Airport Road, Sangvi", taluka="Nanded", valid_talukas=valid_talukas) == "Airport Road, Sangvi"
+    assert sanitize_locality("Main Road", taluka="Nanded", valid_talukas=valid_talukas) == "Main Road"
+    assert sanitize_locality("Ward 5", taluka="Nanded", valid_talukas=valid_talukas) == "Ward 5"
+
+    catalog = CsvCategoryCatalog().list_categories()
+    depts = CsvDepartmentDirectory().list_departments()
+    agent = IntakeAgent(
+        settings=AICoreSettings(groq_api_key="fake-groq-key", langfuse_public_key="", langfuse_secret_key=""),
+        langfuse=LangfuseManager(AICoreSettings()),
+    )
+
+    # Even if LLM puts "nanded me he" in broad_location_locality and asks "Submit karna hai?",
+    # deterministic locality guard must reject it and require the exact area inside Nanded.
+    premature_city_only = _GroqIntakePayload(
+        intent_scope="CLARIFY_GRIEVANCE",
+        response_style="hinglish",
+        suggested_category_id="C009",
+        issue_description="Electricity outage for 4 days in Nanded.",
+        broad_location_taluka="Nanded",
+        broad_location_locality="nanded me he",
+        citizen_provided_location="nanded me he",
+        duration_text="4 days",
+        confidence=0.92,
+        assistant_reply_localized=(
+            "Theek hai, aapki complaint Nanded ke liye record ho gayi hai. "
+            "Agar aapke paas koi photo ya exact street ka naam hai to bata dijiye, warna hum aage badh sakte hain. Submit karna hai?"
+        ),
+    )
+    with patch("langchain_groq.ChatGroq") as mock_groq:
+        mock_groq.return_value.with_structured_output.return_value.invoke.return_value = premature_city_only
+        t1 = agent.extract_draft(
+            IntakeDraftInput(
+                raw_text="nanded me he",
+                conversation_history=[
+                    ChatTurn(role="citizen", text="hamree gali me electricity nai aarahi heh"),
+                    ChatTurn(role="citizen", text="light nai he 4 days see"),
+                ],
+                turn_number=3,
+            ),
+            categories=catalog,
+            departments=depts,
+        ).extraction
+
+    assert t1.broad_location_taluka == "Nanded"
+    assert t1.broad_location_locality is None
+    assert "broad_location_locality" in t1.missing_fields
+    assert t1.ready_to_submit is False
+    assert t1.draft_stage == "CLARIFYING"
+    assert "submit karna" not in t1.assistant_reply_localized.lower()
+    assert "nanded mein" in t1.assistant_reply_localized.lower()
+
+    # Citizen then gives exact locality -> now becomes READY_FOR_REVIEW
+    with_locality = _GroqIntakePayload(
+        intent_scope="CLARIFY_GRIEVANCE",
+        response_style="hinglish",
+        suggested_category_id="C009",
+        issue_description="Electricity outage in Airport Road, Sangvi, Nanded for 4 days.",
+        broad_location_taluka="Nanded",
+        broad_location_locality="Airport Road, Sangvi",
+        citizen_provided_location="Airport Road, Sangvi, Nanded",
+        duration_text="4 days",
+        confidence=0.96,
+        assistant_reply_localized="Samajh gaya, Airport Road, Sangvi, Nanded ki details note kar li hain. Neeche Grievance Review mein submit kar sakte hain.",
+    )
+    with patch("langchain_groq.ChatGroq") as mock_groq:
+        mock_groq.return_value.with_structured_output.return_value.invoke.return_value = with_locality
+        t2 = agent.extract_draft(
+            IntakeDraftInput(
+                raw_text="Airport Road, Sangvi",
+                conversation_history=[
+                    ChatTurn(role="citizen", text="nanded me he"),
+                    ChatTurn(role="assistant", text=t1.assistant_reply_localized),
+                ],
+                turn_number=4,
+                previous_extraction=t1,
+            ),
+            categories=catalog,
+            departments=depts,
+        ).extraction
+
+    assert t2.broad_location_locality == "Airport Road, Sangvi"
+    assert t2.missing_fields == []
+    assert t2.ready_to_submit is True
+    assert t2.draft_stage == "READY_FOR_REVIEW"
