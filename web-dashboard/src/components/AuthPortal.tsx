@@ -98,7 +98,7 @@ function GoogleIcon({ className = "h-4 w-4" }: { className?: string }) {
 }
 
 const INPUT_BASE =
-  "w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 transition-all focus:border-blue-600 focus:bg-white focus:outline-none focus:ring-4 focus:ring-blue-600/10";
+  "w-full rounded-xl border border-[#ddd6ca] bg-[#faf8f4] px-3.5 py-2 text-sm text-[#161614] placeholder:text-[#9a9387] transition-all focus:border-[#cf6d39] focus:bg-white focus:outline-none focus:ring-4 focus:ring-[#cf6d39]/10";
 
 const ORG_INPUT_BASE =
   "w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 transition-all focus:border-slate-900 focus:bg-white focus:outline-none focus:ring-4 focus:ring-slate-900/10";
@@ -259,7 +259,7 @@ export function AuthPortal() {
   };
 
   return (
-    <div className="min-h-dvh w-full bg-white lg:h-dvh lg:overflow-hidden">
+    <div className="min-h-dvh w-full bg-[#f3efe8] lg:h-dvh lg:overflow-hidden">
       <div className="grid min-h-dvh w-full grid-cols-1 lg:h-full lg:grid-cols-12">
         {/* LEFT VISUAL PANEL (Desktop/Laptop full-height, clean single surface) */}
         <aside className="hidden lg:col-span-5 lg:flex lg:h-full lg:p-3">
@@ -287,7 +287,7 @@ export function AuthPortal() {
               <div className="leading-tight">
                 <span className="block text-[15px] font-bold tracking-tight">SamadhanSetu</span>
                 <span className="block text-[10px] font-medium uppercase tracking-wider text-white/75">
-                  à¤¸à¤®à¤¾à¤§à¤¾à¤¨ à¤¸à¥‡à¤¤à¥
+                  समाधान सेतु
                 </span>
               </div>
             </div>
@@ -330,15 +330,15 @@ export function AuthPortal() {
         </aside>
 
         {/* RIGHT PURE WHITE FORM PANEL */}
-        <main className="flex min-h-dvh flex-col justify-center bg-white px-5 py-4 sm:px-10 lg:col-span-7 lg:min-h-0 lg:h-full lg:overflow-hidden lg:px-12 lg:py-4 xl:px-16">
+        <main className="flex min-h-dvh flex-col justify-center bg-[#f3efe8] px-5 py-4 sm:px-10 lg:col-span-7 lg:min-h-0 lg:h-full lg:overflow-hidden lg:px-12 lg:py-4 xl:px-16">
           {/* Compact Mobile Header (shown only below lg) */}
           <div className="mb-4 flex items-center gap-2 text-slate-900 lg:hidden">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-700 text-white">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#23211e] text-white">
               <ShieldCheck className="h-4 w-4" />
             </span>
             <div className="leading-tight">
               <span className="block text-sm font-bold tracking-tight">SamadhanSetu</span>
-              <span className="block text-[10px] text-slate-500">à¤¸à¤®à¤¾à¤§à¤¾à¤¨ à¤¸à¥‡à¤¤à¥</span>
+              <span className="block text-[10px] text-slate-500">समाधान सेतु</span>
             </div>
           </div>
 
@@ -346,7 +346,7 @@ export function AuthPortal() {
           <div className="mx-auto w-full max-w-[420px] py-2 lg:py-0">
             {/* Compact Role Toggle */}
             <div
-              className="mb-5 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1"
+              className="mb-5 grid grid-cols-2 gap-1 rounded-xl border border-[#e0d9cc] bg-[#e9e3d8] p-1"
               role="tablist"
               aria-label="Account portal selector"
             >
@@ -445,7 +445,7 @@ export function AuthPortal() {
                     suppressHydrationWarning
                     type="submit"
                     disabled={submitting}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-700 py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-blue-800 active:scale-[0.99] disabled:opacity-60"
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#23211e] py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-[#3a3631] active:scale-[0.99] disabled:opacity-60"
                   >
                     {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
                     {submitting ? "Signing in..." : "Sign in"}
@@ -464,7 +464,7 @@ export function AuthPortal() {
                   suppressHydrationWarning
                   type="button"
                   onClick={() => handleStepSwitch("google-email")}
-                  className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-slate-200 bg-white py-2.5 text-sm font-medium text-slate-700 shadow-sm transition-all hover:border-blue-300 hover:bg-blue-50/40 active:scale-[0.99]"
+                  className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-[#ddd6ca] bg-[#faf8f4] py-2.5 text-sm font-medium text-[#292524] shadow-sm transition-all hover:border-[#cf6d39]/50 hover:bg-white active:scale-[0.99]"
                 >
                   <GoogleIcon />
                   Continue with Google
@@ -527,7 +527,7 @@ export function AuthPortal() {
                   <button
                     suppressHydrationWarning
                     type="submit"
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-700 py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-blue-800 active:scale-[0.99]"
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#23211e] py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-[#3a3631] active:scale-[0.99]"
                   >
                     Continue
                     <ArrowRight className="h-4 w-4" />
@@ -581,7 +581,7 @@ export function AuthPortal() {
                       <label className="mb-1 block text-xs font-medium text-slate-700">
                         Mobile number <span className="text-rose-500">*</span>
                       </label>
-                      <div className="flex items-center overflow-hidden rounded-xl border border-slate-200 bg-slate-50/70 transition-all focus-within:border-blue-600 focus-within:bg-white focus-within:ring-4 focus-within:ring-blue-600/10">
+                      <div className="flex items-center overflow-hidden rounded-xl border border-[#ddd6ca] bg-[#faf8f4] transition-all focus-within:border-[#cf6d39] focus-within:bg-white focus-within:ring-4 focus-within:ring-[#cf6d39]/10">
                         <span className="select-none border-r border-slate-200 bg-slate-100/80 px-2.5 py-2 text-xs font-medium text-slate-600">
                           +91
                         </span>
@@ -627,8 +627,8 @@ export function AuthPortal() {
                         onChange={(e) => setLang(e.target.value as LanguageOption)}
                         className={INPUT_BASE}
                       >
-                        <option value="mr">à¤®à¤°à¤¾à¤ à¥€ (Marathi)</option>
-                        <option value="hi">à¤¹à¤¿à¤¨à¥à¤¦à¥€ (Hindi)</option>
+                        <option value="mr">मराठी (Marathi)</option>
+                        <option value="hi">हिन्दी (Hindi)</option>
                         <option value="en">English</option>
                       </select>
                     </div>
@@ -688,7 +688,7 @@ export function AuthPortal() {
                     <span
                       className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
                         agreedTerms
-                          ? "border-blue-700 bg-blue-700 text-white"
+                          ? "border-[#cf6d39] bg-[#23211e] text-white"
                           : "border-slate-300 bg-white"
                       }`}
                     >
@@ -707,7 +707,7 @@ export function AuthPortal() {
                         suppressHydrationWarning
                         type="button"
                         onClick={() => setShowTermsModal(true)}
-                        className="font-semibold text-blue-700 hover:underline"
+                        className="font-semibold text-[#b95c2b] hover:underline"
                       >
                         Terms &amp; Conditions
                       </button>
@@ -718,7 +718,7 @@ export function AuthPortal() {
                     suppressHydrationWarning
                     type="submit"
                     disabled={submitting}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-700 py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-blue-800 active:scale-[0.99] disabled:opacity-60"
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#23211e] py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-[#3a3631] active:scale-[0.99] disabled:opacity-60"
                   >
                     {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
                     {submitting ? "Setting up account..." : "Save & Continue"}
@@ -840,7 +840,7 @@ export function AuthPortal() {
                 setAgreedTerms(true);
                 setShowTermsModal(false);
               }}
-              className="mt-5 w-full rounded-xl bg-blue-700 py-2.5 text-sm font-semibold text-white hover:bg-blue-800"
+              className="mt-5 w-full rounded-xl bg-[#23211e] py-2.5 text-sm font-semibold text-white hover:bg-[#3a3631]"
             >
               I understand &amp; agree
             </button>

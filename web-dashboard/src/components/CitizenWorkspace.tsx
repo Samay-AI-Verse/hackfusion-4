@@ -6,19 +6,23 @@ import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
+  ArrowLeft,
   ArrowRight,
   ArrowUp,
+  ArrowUpDown,
   Bell,
   Calendar,
+  Check,
   CheckCircle2,
   Clock,
   Droplets,
   ExternalLink,
   FileText,
+  Folder,
   FolderOpen,
   HeartPulse,
-  Home,
   ImagePlus,
+  LayoutDashboard,
   Loader2,
   LogOut,
   MapPin,
@@ -51,9 +55,14 @@ import { useAuth } from "@/lib/auth-context";
 import { AttachmentGallery } from "@/components/AttachmentGallery";
 import { PolicyGateBadge, PriorityBadge, StatusBadge } from "@/components/Badges";
 import { NANDED_TALUKAS } from "@/lib/i18n";
-import type { AttachmentItem, IntakeDraftResponse, PublicTrackResponse } from "@/types/api";
+import type {
+  AttachmentItem,
+  GrievanceSummaryItem,
+  IntakeDraftResponse,
+  PublicTrackResponse,
+} from "@/types/api";
 
-type WorkspaceView = "home" | "chat" | "records" | "notifications";
+type WorkspaceView = "home" | "chat" | "records" | "detail" | "notifications";
 type UILangPref = "auto" | "mr" | "hi" | "en";
 
 interface ChatMessage {
@@ -92,6 +101,17 @@ const QUICK_PROMPTS = [
   },
 ];
 
+const ONBOARDING_LANGUAGES: {
+  code: "mr" | "en" | "hi";
+  glyph: string;
+  nativeLabel: string;
+  englishLabel: string;
+}[] = [
+  { code: "mr", glyph: "म", nativeLabel: "मराठी", englishLabel: "Marathi" },
+  { code: "en", glyph: "En", nativeLabel: "English", englishLabel: "English" },
+  { code: "hi", glyph: "अ", nativeLabel: "हिन्दी", englishLabel: "Hindi" },
+];
+
 const MISSING_FIELD_LABELS: Record<string, string> = {
   detailed_description: "More details about the issue",
   broad_location_taluka: "Taluka or area name",
@@ -115,7 +135,7 @@ function getCategoryIcon(label: string) {
   if (/women|safety|harass|police|threat|child|crime/.test(lower)) return ShieldAlert;
   if (/health|hospital|clinic|medical|sanit/.test(lower)) return HeartPulse;
   if (/garbage|waste|clean/.test(lower)) return Trash2;
-  return FolderOpen;
+  return Folder;
 }
 
 function getInitials(name: string): string {
@@ -131,6 +151,30 @@ function getInitials(name: string): string {
 
 function formatShortDate(date: Date): string {
   return date.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+}
+
+function formatDateGroupLabel(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "Unknown date";
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const target = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diffDays = Math.round((today - target) / 86_400_000);
+  if (diffDays === 0) return "Today";
+  if (diffDays === 1) return "Yesterday";
+  return formatShortDate(d);
+}
+
+function formatTimeOnly(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
+}
+
+function formatDateTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return `${formatShortDate(d)} · ${formatTimeOnly(iso)}`;
 }
 
 function ComplaintDonut({
@@ -158,7 +202,7 @@ function ComplaintDonut({
   return (
     <div className="relative flex h-[104px] w-[104px] shrink-0 items-center justify-center">
       <svg width={size} height={size} className="-rotate-90" aria-hidden="true">
-        <circle cx={size / 2} cy={size / 2} r={radius} fill="none" stroke="#e2e8f0" strokeWidth={stroke} />
+        <circle cx={size / 2} cy={size / 2} r={radius} fill="none" stroke="#e2dcd1" strokeWidth={stroke} />
         {total > 0 && (
           <>
             <circle
@@ -166,7 +210,7 @@ function ComplaintDonut({
               cy={size / 2}
               r={radius}
               fill="none"
-              stroke="#10b981"
+              stroke="#16a34a"
               strokeWidth={stroke}
               strokeDasharray={`${resolvedLen} ${circumference}`}
               strokeDashoffset={0}
@@ -178,7 +222,7 @@ function ComplaintDonut({
               cy={size / 2}
               r={radius}
               fill="none"
-              stroke="#1d4ed8"
+              stroke="#cf6d39"
               strokeWidth={stroke}
               strokeDasharray={`${activeLen} ${circumference}`}
               strokeDashoffset={-resolvedLen}
@@ -190,7 +234,7 @@ function ComplaintDonut({
               cy={size / 2}
               r={radius}
               fill="none"
-              stroke="#64748b"
+              stroke="#57534e"
               strokeWidth={stroke}
               strokeDasharray={`${reviewLen} ${circumference}`}
               strokeDashoffset={-(resolvedLen + activeLen)}
@@ -201,8 +245,8 @@ function ComplaintDonut({
         )}
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center leading-tight">
-        <span className="text-xl font-bold text-slate-900">{total}</span>
-        <span className="text-[10px] font-medium text-slate-400">
+        <span className="font-mono text-xl font-bold text-[#161614]">{total}</span>
+        <span className="text-[10px] font-medium text-[#78716c]">
           {total > 0 ? `${resolvedPct}% done` : "Total"}
         </span>
       </div>
@@ -213,13 +257,10 @@ function ComplaintDonut({
 function ChatMessageSkeleton() {
   return (
     <div className="flex items-start gap-3">
-      <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-blue-50 text-blue-600">
-        <Sparkles className="h-3.5 w-3.5 animate-pulse" />
-      </span>
-      <div className="w-full max-w-[420px] space-y-2.5 rounded-2xl border border-slate-200/80 bg-white px-4 py-3.5">
-        <div className="h-3 w-[88%] animate-pulse rounded-full bg-slate-200/80" />
-        <div className="h-3 w-[72%] animate-pulse rounded-full bg-slate-200/70" />
-        <div className="h-3 w-[48%] animate-pulse rounded-full bg-slate-100" />
+      <div className="w-full max-w-[440px] space-y-2.5 rounded-[14px] border border-[#e3ddd2] bg-[#faf8f4] px-4 py-3.5">
+        <div className="h-2.5 w-[86%] animate-pulse rounded-full bg-[#e4ddd1]" />
+        <div className="h-2.5 w-[68%] animate-pulse rounded-full bg-[#ebe5da]" />
+        <div className="h-2.5 w-[44%] animate-pulse rounded-full bg-[#f0ebe2]" />
       </div>
     </div>
   );
@@ -227,28 +268,41 @@ function ChatMessageSkeleton() {
 
 function DetailsPanelSkeleton() {
   return (
-    <div className="space-y-4 px-5 py-4">
+    <div className="space-y-4 px-5 py-5">
       <div className="space-y-2">
-        <div className="h-2.5 w-16 animate-pulse rounded-full bg-slate-200/80" />
-        <div className="h-4 w-40 animate-pulse rounded-full bg-slate-200" />
+        <div className="h-2.5 w-16 animate-pulse rounded-full bg-[#e4ddd1]" />
+        <div className="h-4 w-40 animate-pulse rounded-full bg-[#dcd4c7]" />
       </div>
       <div className="space-y-2">
-        <div className="h-2.5 w-20 animate-pulse rounded-full bg-slate-200/80" />
-        <div className="h-3 w-full animate-pulse rounded-full bg-slate-200/70" />
-        <div className="h-3 w-4/5 animate-pulse rounded-full bg-slate-100" />
+        <div className="h-2.5 w-20 animate-pulse rounded-full bg-[#e4ddd1]" />
+        <div className="h-3 w-full animate-pulse rounded-full bg-[#e6dfd4]" />
+        <div className="h-3 w-4/5 animate-pulse rounded-full bg-[#ece6dc]" />
       </div>
       <div className="space-y-2">
-        <div className="h-2.5 w-14 animate-pulse rounded-full bg-slate-200/80" />
-        <div className="h-4 w-28 animate-pulse rounded-full bg-slate-200/80" />
+        <div className="h-2.5 w-14 animate-pulse rounded-full bg-[#e4ddd1]" />
+        <div className="h-4 w-28 animate-pulse rounded-full bg-[#e4ddd1]" />
       </div>
     </div>
   );
 }
 
-export function CitizenWorkspace() {
+export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: string } = {}) {
   const { user, loading: authLoading, logout } = useAuth();
   const router = useRouter();
   const qc = useQueryClient();
+
+  // Layout state
+  const [view, setView] = useState<WorkspaceView>(initialGrievanceId ? "detail" : "home");
+  const [selectedGrievanceId, setSelectedGrievanceId] = useState<string | null>(
+    initialGrievanceId || null
+  );
+  const [justSubmittedTickets, setJustSubmittedTickets] = useState<GrievanceSummaryItem[]>([]);
+  const [feedbackComment, setFeedbackComment] = useState("");
+  const [feedbackError, setFeedbackError] = useState<string | null>(null);
+
+  // First-time language onboarding modal (ONLY shown once per user!)
+  const [showLangOnboarding, setShowLangOnboarding] = useState(false);
+  const [selectedOnboardingLang, setSelectedOnboardingLang] = useState<"mr" | "en" | "hi">("mr");
 
   // Queries
   const grievancesQ = useQuery({
@@ -266,27 +320,40 @@ export function CitizenWorkspace() {
     queryFn: api.listCategories,
     enabled: Boolean(user),
   });
+  const detailQ = useQuery({
+    queryKey: ["grievance-detail", selectedGrievanceId],
+    queryFn: () => api.getGrievance(selectedGrievanceId || ""),
+    enabled: Boolean(user && selectedGrievanceId && view === "detail"),
+  });
 
   const markReadMut = useMutation({
     mutationFn: (id: string) => api.markNotificationRead(id),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["my-notifications"] }),
   });
 
-  // Layout state
-  const [view, setView] = useState<WorkspaceView>("home");
+  const feedbackMut = useMutation({
+    mutationFn: (outcome: "CONFIRMED" | "DISPUTED") =>
+      api.submitFeedback(selectedGrievanceId || "", { outcome, comment: feedbackComment }),
+    onSuccess: () => {
+      setFeedbackComment("");
+      setFeedbackError(null);
+      qc.invalidateQueries({ queryKey: ["grievance-detail", selectedGrievanceId] });
+      qc.invalidateQueries({ queryKey: ["my-grievances"] });
+    },
+    onError: (err) => setFeedbackError(err instanceof Error ? err.message : "Action failed"),
+  });
+
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  // Desktop docked Details panel stays calmly open (NO popup blur!)
   const [detailsOpen, setDetailsOpen] = useState(true);
-  // Separate mobile-only drawer toggle — NEVER auto-opens on prompt!
   const [mobileDetailsOpen, setMobileDetailsOpen] = useState(false);
-  // Fullscreen expanded view of the Details / Complaint Review card
   const [detailsExpanded, setDetailsExpanded] = useState(false);
   const [trackModalOpen, setTrackModalOpen] = useState(false);
 
-  // Records filter state
+  // Records filter & sort state
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
+  const [sortOrder, setSortOrder] = useState<"newest" | "oldest">("newest");
 
   // Track modal state
   const [trackInput, setTrackInput] = useState("");
@@ -309,7 +376,7 @@ export function CitizenWorkspace() {
     { id: "welcome", sender: "assistant", text: WELCOME_MESSAGES.auto },
   ]);
 
-  // Editable draft fields in Details panel
+  // Editable draft fields
   const [isEditingDraft, setIsEditingDraft] = useState(false);
   const [confirmedCatId, setConfirmedCatId] = useState("");
   const [confirmedTaluka, setConfirmedTaluka] = useState("");
@@ -326,6 +393,30 @@ export function CitizenWorkspace() {
 
   const getCraftedDescription = (ext: IntakeDraftResponse["extraction"]) =>
     (ext.problem_understanding_summary || ext.ai_summary || ext.normalized_text_en || ext.original_text).trim();
+
+  // Check first-time language onboarding for this specific user
+  useEffect(() => {
+    if (!user || typeof window === "undefined") return;
+    // Language is fully automatic (follows citizen's actual message language & script)
+    setUiLang("auto");
+    setShowLangOnboarding(false);
+    setMessages((prev) =>
+      prev.length === 1 && prev[0].id === "welcome"
+        ? [{ id: "welcome", sender: "assistant", text: WELCOME_MESSAGES.auto }]
+        : prev
+    );
+  }, [user]);
+
+  const handleConfirmOnboardingLang = () => {
+    if (!user || typeof window === "undefined") return;
+    const storageKey = `samadhan_lang_onboarded_${user.id}`;
+    window.localStorage.setItem(storageKey, selectedOnboardingLang);
+    setUiLang(selectedOnboardingLang);
+    setMessages([
+      { id: "welcome", sender: "assistant", text: WELCOME_MESSAGES[selectedOnboardingLang] },
+    ]);
+    setShowLangOnboarding(false);
+  };
 
   useEffect(() => {
     if (view === "chat") {
@@ -464,8 +555,7 @@ export function CitizenWorkspace() {
     try {
       const fd = new FormData();
       if (textToSend) fd.append("text", textToSend);
-      fd.append("language_mode", uiLang === "auto" ? "auto" : "locked");
-      if (uiLang !== "auto") fd.append("language_hint", uiLang);
+      fd.append("language_mode", "auto");
       if (draft?.draft_id) fd.append("draft_id", draft.draft_id);
       if (audioBlob) fd.append("audio_file", audioBlob, "complaint.webm");
       if (pendingPhoto) fd.append("image_file", pendingPhoto, pendingPhoto.name);
@@ -477,7 +567,13 @@ export function CitizenWorkspace() {
 
       if (res.submitted_grievance) {
         qc.invalidateQueries({ queryKey: ["my-grievances"] });
-        router.push(`/citizen/grievances/${res.submitted_grievance.grievance.id}`);
+        qc.invalidateQueries({ queryKey: ["my-notifications"] });
+        setJustSubmittedTickets([
+          res.submitted_grievance.grievance,
+          ...(res.submitted_grievance.additional_grievances || []),
+        ]);
+        setSelectedGrievanceId(res.submitted_grievance.grievance.id);
+        setView("detail");
         return;
       }
 
@@ -549,30 +645,16 @@ export function CitizenWorkspace() {
         submit_additional_issues: true,
       });
       qc.invalidateQueries({ queryKey: ["my-grievances"] });
+      qc.invalidateQueries({ queryKey: ["my-notifications"] });
       const createdExtra = res.additional_grievances || [];
       const allCreated = [res.grievance, ...createdExtra];
-      const summaryLines = allCreated
-        .map(
-          (g, i) =>
-            `${i + 1}. ${g.tracking_code} — Status: ${g.status} • Dept ${g.department_id} (${g.broad_location_locality}, ${g.broad_location_taluka})`
-        )
-        .join("\n");
-      const receiptHeading =
-        allCreated.length > 1
-          ? `All ${allCreated.length} complaints submitted successfully as separate tickets at the same verified location:`
-          : "Your complaint has been submitted successfully:";
-      setDraft({
-        ...draft,
-        submitted_grievance: res,
-        conversation_history: [
-          ...draft.conversation_history,
-          {
-            role: "assistant",
-            text: `${receiptHeading}\n${summaryLines}`,
-            timestamp: new Date().toISOString(),
-          },
-        ],
-      });
+      setJustSubmittedTickets(allCreated);
+      setDetailsExpanded(false);
+      resetChat();
+      setSelectedGrievanceId(res.grievance.id);
+      setFeedbackComment("");
+      setFeedbackError(null);
+      setView("detail");
     } catch (err) {
       setChatError(err instanceof Error ? err.message : "Submission failed. Please try again.");
     } finally {
@@ -612,7 +694,7 @@ export function CitizenWorkspace() {
 
   const filteredGrievances = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return grievances.filter((g) => {
+    const list = grievances.filter((g) => {
       if (statusFilter !== "ALL" && g.status !== statusFilter) return false;
       if (!q) return true;
       return (
@@ -622,12 +704,39 @@ export function CitizenWorkspace() {
         g.department_id.toLowerCase().includes(q)
       );
     });
-  }, [grievances, searchQuery, statusFilter]);
+    return [...list].sort((a, b) => {
+      const ta = new Date(a.created_at).getTime() || 0;
+      const tb = new Date(b.created_at).getTime() || 0;
+      return sortOrder === "newest" ? tb - ta : ta - tb;
+    });
+  }, [grievances, searchQuery, statusFilter, sortOrder]);
+
+  const groupedGrievances = useMemo(() => {
+    const groups: { label: string; items: GrievanceSummaryItem[] }[] = [];
+    for (const g of filteredGrievances) {
+      const label = formatDateGroupLabel(g.created_at);
+      const last = groups[groups.length - 1];
+      if (last && last.label === label) {
+        last.items.push(g);
+      } else {
+        groups.push({ label, items: [g] });
+      }
+    }
+    return groups;
+  }, [filteredGrievances]);
+
+  const openComplaintDetail = (id: string, fromSubmitted?: GrievanceSummaryItem[]) => {
+    setSelectedGrievanceId(id);
+    setJustSubmittedTickets(fromSubmitted || []);
+    setFeedbackComment("");
+    setFeedbackError(null);
+    setView("detail");
+  };
 
   // Auth guards
   if (authLoading) {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-white text-sm text-slate-400">
+      <div className="flex min-h-dvh items-center justify-center bg-[#121210] text-sm text-[#9a968e]">
         Loading workspace...
       </div>
     );
@@ -635,15 +744,15 @@ export function CitizenWorkspace() {
 
   if (!user) {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-slate-50 p-4">
-        <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-sm">
-          <h2 className="text-lg font-semibold text-slate-900">Sign in required</h2>
-          <p className="mt-1 text-sm text-slate-600">
+      <div className="flex min-h-dvh items-center justify-center bg-[#121210] p-4">
+        <div className="w-full max-w-md rounded-[16px] bg-[#f3efe8] p-6 text-center shadow-xl">
+          <h2 className="text-lg font-bold text-[#161614]">Sign in required</h2>
+          <p className="mt-1 text-sm text-[#57534e]">
             Please sign in with your SamadhanSetu account to continue.
           </p>
           <Link
             href="/login"
-            className="mt-4 inline-block rounded-full bg-blue-700 px-6 py-2.5 text-sm font-semibold text-white hover:bg-blue-800"
+            className="mt-4 inline-block rounded-[10px] bg-[#cf6d39] px-6 py-2.5 text-sm font-semibold text-white hover:bg-[#b95c2b]"
           >
             Go to Login
           </Link>
@@ -654,17 +763,17 @@ export function CitizenWorkspace() {
 
   if (user.role !== "CITIZEN" && user.role !== "ADMIN") {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-slate-50 p-4">
-        <div className="w-full max-w-md rounded-2xl border border-rose-200 bg-white p-6 text-center shadow-sm">
-          <h2 className="text-lg font-semibold text-rose-800">403 · Access Restricted</h2>
-          <p className="mt-1 text-sm text-slate-600">
+      <div className="flex min-h-dvh items-center justify-center bg-[#121210] p-4">
+        <div className="w-full max-w-md rounded-[16px] bg-[#f3efe8] p-6 text-center shadow-xl">
+          <h2 className="text-lg font-bold text-rose-700">403 · Access Restricted</h2>
+          <p className="mt-1 text-sm text-[#57534e]">
             Your role ({user.role}) cannot access the citizen workspace.
           </p>
           <button
             suppressHydrationWarning
             type="button"
             onClick={() => router.push(user.role === "OFFICER" ? "/officer/queue" : "/admin")}
-            className="mt-4 rounded-full bg-slate-900 px-5 py-2 text-sm font-medium text-white"
+            className="mt-4 rounded-[10px] bg-[#161614] px-5 py-2 text-sm font-medium text-white"
           >
             Return to My Portal
           </button>
@@ -679,7 +788,6 @@ export function CitizenWorkspace() {
     draft?.draft_id &&
       (draft.extraction.ready_to_submit || draft.extraction.draft_stage === "READY_FOR_REVIEW")
   );
-  // Treat early greeting-only turns honestly instead of showing a misleading fallback category
   const hasRealCategory = Boolean(
     draft?.draft_id &&
       !(
@@ -691,8 +799,12 @@ export function CitizenWorkspace() {
   const categoryTitle = hasRealCategory
     ? `${selectedCategory?.category || draft?.extraction.suggested_category_name || "Complaint"}`
     : "New complaint";
+  const rawSubtype = draft?.extraction.issue_subtype?.trim();
+  const formattedSubtype = rawSubtype
+    ? rawSubtype.replace(/_/g, " ").replace(/^\w/, (ch) => ch.toUpperCase())
+    : "";
   const subcategoryTitle = hasRealCategory
-    ? selectedCategory?.subcategory || draft?.extraction.suggested_subcategory || ""
+    ? formattedSubtype || selectedCategory?.subcategory || draft?.extraction.suggested_subcategory || ""
     : "";
   const CategoryIcon = getCategoryIcon(hasRealCategory ? `${categoryTitle} ${subcategoryTitle}` : "");
 
@@ -706,8 +818,8 @@ export function CitizenWorkspace() {
   }[] = [
     {
       id: "home",
-      label: "Home",
-      icon: Home,
+      label: "Dashboard",
+      icon: LayoutDashboard,
       active: view === "home",
       onClick: () => {
         setView("home");
@@ -727,10 +839,11 @@ export function CitizenWorkspace() {
     {
       id: "records",
       label: "My Complaints",
-      icon: FileText,
-      active: view === "records",
+      icon: Folder,
+      active: view === "records" || view === "detail",
       badge: grievances.length || undefined,
       onClick: () => {
+        setJustSubmittedTickets([]);
         setView("records");
         setMobileMenuOpen(false);
       },
@@ -759,16 +872,16 @@ export function CitizenWorkspace() {
     },
   ];
 
-  // Clean flat Image-3-inspired Details Panel
+  // Right-side Warm Cream `Details` Panel (Exact SPACE Reference Aesthetic)
   const renderDetailsContent = (isMobileOverlay = false) => {
     const ext = draft?.extraction;
     const confidencePct = ext ? Math.round((ext.confidence || 0) * 100) : 0;
 
     return (
-      <div className="flex h-full flex-col bg-white">
-        {/* Header (clean Image 1 style with Expand + Collapse buttons) */}
-        <div className="flex h-12 shrink-0 items-center justify-between border-b border-slate-100 px-4">
-          <h2 className="text-[15px] font-semibold tracking-tight text-slate-900">Details</h2>
+      <div className="flex h-full flex-col bg-[#f3efe8]">
+        {/* Header */}
+        <div className="flex h-12 shrink-0 items-center justify-between border-b border-[#dfd9ce] px-5">
+          <h2 className="text-[15px] font-semibold tracking-tight text-[#161614]">Details</h2>
           <div className="flex items-center gap-1.5">
             {draft?.draft_id && (
               <button
@@ -780,7 +893,7 @@ export function CitizenWorkspace() {
                 }}
                 title="Expand full view"
                 aria-label="Expand details"
-                className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200/80 bg-slate-50 text-slate-500 transition-colors hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700"
+                className="flex h-7 w-7 items-center justify-center rounded-[8px] border border-[#d6cfc2] bg-[#faf8f4] text-[#44403c] transition-colors hover:border-[#cf6d39]/50 hover:text-[#cf6d39]"
               >
                 <Maximize2 className="h-3.5 w-3.5" />
               </button>
@@ -790,7 +903,7 @@ export function CitizenWorkspace() {
               type="button"
               onClick={() => (isMobileOverlay ? setMobileDetailsOpen(false) : setDetailsOpen(false))}
               title="Collapse details"
-              className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200/80 bg-slate-50 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
+              className="flex h-7 w-7 items-center justify-center rounded-[8px] border border-[#d6cfc2] bg-[#faf8f4] text-[#44403c] transition-colors hover:bg-[#e9e3d8] hover:text-[#161614]"
             >
               {isMobileOverlay ? (
                 <X className="h-3.5 w-3.5" />
@@ -801,60 +914,54 @@ export function CitizenWorkspace() {
           </div>
         </div>
 
-        {/* Body (smooth scrolling, hidden scrollbar) */}
-        <div className="no-scrollbar flex-1 overflow-y-auto divide-y divide-slate-100">
+        {/* Body */}
+        <div className="no-scrollbar flex-1 overflow-y-auto divide-y divide-[#dfd9ce]">
           {chatLoading && !draft ? (
             <DetailsPanelSkeleton />
           ) : !draft?.draft_id ? (
-            <div className="px-4 py-5 space-y-4">
+            <div className="space-y-4 px-5 py-5">
               <div>
-                <p className="text-[11px] font-medium text-slate-400">Complaint</p>
-                <p className="mt-1 flex items-center gap-2 text-sm font-medium text-slate-800">
-                  <FolderOpen className="h-4 w-4 text-blue-700" />
+                <p className="font-mono text-[11px] text-[#78716c]">Complaint</p>
+                <p className="mt-1 flex items-center gap-2 text-sm font-medium text-[#161614]">
+                  <FolderOpen className="h-4 w-4 text-[#cf6d39]" />
                   New grievance
                 </p>
               </div>
               <div>
-                <p className="text-[11px] font-medium text-slate-400">Description</p>
-                <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                <p className="font-mono text-[11px] text-[#78716c]">Description</p>
+                <p className="mt-1 font-mono text-xs leading-relaxed text-[#44403c]">
                   Describe your issue in the chat using text, voice, or a photo. Category,
-                  location, summary, and urgency will appear here automatically.
+                  location, summary, and urgency appear here automatically.
                 </p>
               </div>
               <div>
-                <p className="text-[11px] font-medium text-slate-400">Status</p>
-                <p className="mt-1 inline-flex items-center gap-2 text-xs font-medium text-slate-600">
-                  <span className="h-2 w-2 rounded-full bg-slate-300" />
+                <p className="font-mono text-[11px] text-[#78716c]">Status</p>
+                <p className="mt-1 inline-flex items-center gap-2 text-xs font-medium text-[#44403c]">
+                  <span className="h-2 w-2 rounded-full bg-[#a8a29e]" />
                   Waiting to start
                 </p>
               </div>
               <div>
-                <p className="text-[11px] font-medium text-slate-400">Language</p>
-                <p className="mt-1 text-xs font-medium text-slate-700">
-                  {uiLang === "auto"
-                    ? "Auto (MR / HI / EN)"
-                    : uiLang === "mr"
-                      ? "Marathi"
-                      : uiLang === "hi"
-                        ? "Hindi"
-                        : "English"}
+                <p className="font-mono text-[11px] text-[#78716c]">Language</p>
+                <p className="mt-1 text-xs font-medium text-[#161614]">
+                  Auto-detect (MR / HI / Hinglish / EN)
                 </p>
               </div>
             </div>
           ) : (
             <>
-              {/* Section 1: Flat Metadata Overview (compact, zero-clutter) */}
-              <div className="space-y-3 px-4 py-3.5">
+              {/* Section 1: Metadata */}
+              <div className="space-y-3.5 px-5 py-4">
                 <div>
-                  <p className="text-[11px] font-medium text-slate-400">Category</p>
-                  <div className="mt-1 flex items-start gap-2 text-sm font-medium text-slate-900">
-                    <CategoryIcon className="mt-0.5 h-4 w-4 shrink-0 text-blue-700" />
+                  <p className="font-mono text-[11px] text-[#78716c]">Category</p>
+                  <div className="mt-1 flex items-start gap-2 text-sm font-semibold text-[#161614]">
+                    <CategoryIcon className="mt-0.5 h-4 w-4 shrink-0 text-[#cf6d39]" />
                     <div className="min-w-0 leading-snug">
                       <span className="block">
                         {hasRealCategory ? categoryTitle : "Identifying issue..."}
                       </span>
                       {subcategoryTitle && (
-                        <span className="block text-xs font-normal text-slate-500">
+                        <span className="block text-xs font-normal text-[#57534e]">
                           {subcategoryTitle}
                         </span>
                       )}
@@ -864,12 +971,12 @@ export function CitizenWorkspace() {
 
                 <div>
                   <div className="flex items-center justify-between gap-2">
-                    <p className="text-[11px] font-medium text-slate-400">Description</p>
+                    <p className="font-mono text-[11px] text-[#78716c]">Description</p>
                     <button
                       suppressHydrationWarning
                       type="button"
                       onClick={() => setIsEditingDraft((prev) => !prev)}
-                      className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-700 hover:underline"
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#cf6d39] hover:underline"
                     >
                       <Pencil className="h-3 w-3" />
                       {isEditingDraft ? "Done" : "Edit"}
@@ -877,7 +984,7 @@ export function CitizenWorkspace() {
                   </div>
 
                   {!isEditingDraft ? (
-                    <p className="mt-1 whitespace-pre-line text-xs leading-relaxed text-slate-700">
+                    <p className="mt-1 whitespace-pre-line font-mono text-[12px] leading-relaxed text-[#292524]">
                       {hasRealCategory
                         ? confirmedDesc
                         : "Tell me what civic problem you are facing and where it is located."}
@@ -885,12 +992,12 @@ export function CitizenWorkspace() {
                   ) : (
                     <div className="mt-2 space-y-2.5">
                       <div>
-                        <label className="mb-1 block text-[11px] text-slate-500">Category</label>
+                        <label className="mb-1 block text-[11px] text-[#57534e]">Category</label>
                         <select
                           suppressHydrationWarning
                           value={confirmedCatId}
                           onChange={(e) => setConfirmedCatId(e.target.value)}
-                          className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs focus:border-blue-600 focus:outline-none"
+                          className="w-full rounded-[8px] border border-[#d6cfc2] bg-[#faf8f4] px-2.5 py-1.5 text-xs text-[#161614] focus:border-[#cf6d39] focus:outline-none"
                         >
                           {categoriesQ.data?.map((c) => (
                             <option key={c.category_id} value={c.category_id}>
@@ -900,12 +1007,12 @@ export function CitizenWorkspace() {
                         </select>
                       </div>
                       <div>
-                        <label className="mb-1 block text-[11px] text-slate-500">Taluka</label>
+                        <label className="mb-1 block text-[11px] text-[#57534e]">Taluka</label>
                         <select
                           suppressHydrationWarning
                           value={confirmedTaluka}
                           onChange={(e) => setConfirmedTaluka(e.target.value)}
-                          className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs focus:border-blue-600 focus:outline-none"
+                          className="w-full rounded-[8px] border border-[#d6cfc2] bg-[#faf8f4] px-2.5 py-1.5 text-xs text-[#161614] focus:border-[#cf6d39] focus:outline-none"
                         >
                           <option value="">Select Taluka...</option>
                           {NANDED_TALUKAS.map((tal) => (
@@ -916,7 +1023,7 @@ export function CitizenWorkspace() {
                         </select>
                       </div>
                       <div>
-                        <label className="mb-1 block text-[11px] text-slate-500">
+                        <label className="mb-1 block text-[11px] text-[#57534e]">
                           Locality / Landmark
                         </label>
                         <input
@@ -924,17 +1031,17 @@ export function CitizenWorkspace() {
                           value={confirmedLocality}
                           onChange={(e) => setConfirmedLocality(e.target.value)}
                           placeholder="Area, ward, or landmark"
-                          className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs focus:border-blue-600 focus:outline-none"
+                          className="w-full rounded-[8px] border border-[#d6cfc2] bg-[#faf8f4] px-2.5 py-1.5 text-xs text-[#161614] focus:border-[#cf6d39] focus:outline-none"
                         />
                       </div>
                       <div>
-                        <label className="mb-1 block text-[11px] text-slate-500">Summary</label>
+                        <label className="mb-1 block text-[11px] text-[#57534e]">Summary</label>
                         <textarea
                           suppressHydrationWarning
                           rows={3}
                           value={confirmedDesc}
                           onChange={(e) => setConfirmedDesc(e.target.value)}
-                          className="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs focus:border-blue-600 focus:outline-none"
+                          className="w-full rounded-[8px] border border-[#d6cfc2] bg-[#faf8f4] p-2 text-xs text-[#161614] focus:border-[#cf6d39] focus:outline-none"
                         />
                       </div>
                     </div>
@@ -942,9 +1049,9 @@ export function CitizenWorkspace() {
                 </div>
 
                 <div>
-                  <p className="text-[11px] font-medium text-slate-400">Location</p>
-                  <p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-slate-800">
-                    <MapPin className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                  <p className="font-mono text-[11px] text-[#78716c]">Location</p>
+                  <p className="mt-1 flex items-center gap-1.5 font-mono text-xs font-medium text-[#161614]">
+                    <MapPin className="h-3.5 w-3.5 shrink-0 text-[#cf6d39]" />
                     {confirmedLocality && confirmedTaluka
                       ? `${confirmedLocality}, ${confirmedTaluka}`
                       : confirmedLocality ||
@@ -955,18 +1062,18 @@ export function CitizenWorkspace() {
                 </div>
 
                 <div>
-                  <p className="text-[11px] font-medium text-slate-400">Status</p>
+                  <p className="font-mono text-[11px] text-[#78716c]">Status</p>
                   <div className="mt-1 flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#161614]">
                       <span
                         className={`h-2 w-2 rounded-full ${
-                          draftReady ? "bg-emerald-500" : "bg-blue-600"
+                          draftReady ? "bg-[#22c55e]" : "bg-[#cf6d39]"
                         }`}
                       />
                       {draftReady ? "Ready to submit" : "Collecting details"}
                     </span>
                     {hasRealCategory && (
-                      <span className="text-[11px] font-medium text-slate-400">
+                      <span className="font-mono text-[11px] font-medium text-[#78716c]">
                         {confidencePct}% match
                       </span>
                     )}
@@ -975,32 +1082,34 @@ export function CitizenWorkspace() {
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <p className="text-[11px] font-medium text-slate-400">Urgency</p>
+                    <p className="font-mono text-[11px] text-[#78716c]">Urgency</p>
                     <div className="mt-1">
                       <PriorityBadge priority={ext?.urgency || "MEDIUM"} />
                     </div>
                   </div>
                   <div>
-                    <p className="text-[11px] font-medium text-slate-400">Created</p>
-                    <p className="mt-1.5 flex items-center gap-1 text-xs font-medium text-slate-700">
-                      <Calendar className="h-3 w-3 text-slate-400" />
+                    <p className="font-mono text-[11px] text-[#78716c]">Created</p>
+                    <p className="mt-1.5 flex items-center gap-1 font-mono text-xs font-medium text-[#292524]">
+                      <Calendar className="h-3 w-3 text-[#78716c]" />
                       {createdDateLabel || "Today"}
                     </p>
                   </div>
                 </div>
 
                 <div>
-                  <p className="text-[11px] font-medium text-slate-400">Last Update</p>
-                  <p className="mt-1 text-xs font-medium text-slate-700">{lastUpdatedLabel}</p>
+                  <p className="font-mono text-[11px] text-[#78716c]">Last Update</p>
+                  <p className="mt-1 font-mono text-xs font-medium text-[#292524]">
+                    {lastUpdatedLabel}
+                  </p>
                 </div>
               </div>
 
-              {/* Section 2: Safety / Missing Info (human-readable labels!) */}
+              {/* Section 2: Safety / Missing Info */}
               {(ext?.safety_advisory ||
                 (ext?.missing_fields && ext.missing_fields.length > 0)) && (
-                <div className="space-y-2.5 px-4 py-3">
+                <div className="space-y-3 px-5 py-4">
                   {ext?.safety_advisory && (
-                    <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-900">
+                    <div className="flex items-start gap-2 rounded-[10px] border border-rose-300/80 bg-rose-50 px-3 py-2 text-xs text-rose-900">
                       <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600" />
                       <span>{ext.safety_advisory}</span>
                     </div>
@@ -1008,14 +1117,14 @@ export function CitizenWorkspace() {
 
                   {ext?.missing_fields && ext.missing_fields.length > 0 && (
                     <div>
-                      <p className="text-[11px] font-medium text-slate-400">Needed next</p>
+                      <p className="font-mono text-[11px] text-[#78716c]">Needed next</p>
                       <ul className="mt-2 space-y-1.5">
                         {ext.missing_fields.map((field) => (
                           <li
                             key={field}
-                            className="flex items-center gap-2 text-xs text-slate-700"
+                            className="flex items-center gap-2 text-xs text-[#292524]"
                           >
-                            <Sparkles className="h-3.5 w-3.5 shrink-0 text-blue-600" />
+                            <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#cf6d39]" />
                             <span>{formatMissingField(field)}</span>
                           </li>
                         ))}
@@ -1025,31 +1134,32 @@ export function CitizenWorkspace() {
                 </div>
               )}
 
-              {/* Section 2b: Additional Detected Independent Complaints (Single Submit -> Separate Backend Tickets) */}
+              {/* Section 2b: Additional Detected Independent Complaints */}
               {ext?.additional_issue_records && ext.additional_issue_records.length > 0 && (
-                <div className="space-y-2 bg-blue-50/40 px-4 py-3">
+                <div className="space-y-2 px-5 py-4">
                   <div className="flex items-center justify-between gap-2">
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-blue-800">
+                    <p className="font-mono text-[11px] font-semibold uppercase tracking-wide text-[#cf6d39]">
                       Also Detected ({ext.additional_issue_records.length})
                     </p>
-                    <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-medium text-blue-800">
+                    <span className="rounded-[6px] bg-[#cf6d39]/10 px-2 py-0.5 text-[10px] font-semibold text-[#c2410c]">
                       Separate ticket
                     </span>
                   </div>
                   {ext.additional_issue_records.map((sec, idx) => (
                     <div
                       key={`${sec.category_id}-${idx}`}
-                      className="rounded-xl border border-blue-200/70 bg-white px-3 py-2.5 text-xs"
+                      className="rounded-[10px] border border-[#e0d9cc] bg-[#faf8f4] px-3 py-2.5 text-xs"
                     >
-                      <p className="font-semibold text-slate-900">
+                      <p className="font-semibold text-[#161614]">
                         {idx + 2}. {sec.category_name}
                         {sec.subcategory ? ` → ${sec.subcategory}` : ""}
                       </p>
-                      <p className="mt-1 leading-relaxed text-slate-600">{sec.description}</p>
-                      <p className="mt-1.5 flex items-center gap-1 text-[11px] text-slate-500">
-                        <MapPin className="h-3 w-3 shrink-0 text-blue-600" />
+                      <p className="mt-1 font-mono text-[11px] leading-relaxed text-[#44403c]">
+                        {sec.description}
+                      </p>
+                      <p className="mt-1.5 flex items-center gap-1 text-[11px] text-[#78716c]">
+                        <MapPin className="h-3 w-3 shrink-0 text-[#cf6d39]" />
                         <span>
-                          Same verified location:{" "}
                           {confirmedLocality && confirmedTaluka
                             ? `${confirmedLocality}, ${confirmedTaluka}`
                             : confirmedTaluka || sec.location || "Pending"}
@@ -1057,15 +1167,12 @@ export function CitizenWorkspace() {
                       </p>
                     </div>
                   ))}
-                  <p className="text-[11px] text-slate-500">
-                    Clicking Submit once registers each issue as an independent ticket routed to its own department.
-                  </p>
                 </div>
               )}
 
-              {/* Section 3: Evidence Attachments (exact Image 3 Connections section style!) */}
-              <div className="px-4 py-3">
-                <p className="text-[11px] font-medium text-slate-400">
+              {/* Section 3: Evidence Attachments */}
+              <div className="px-5 py-4">
+                <p className="font-mono text-[11px] text-[#78716c]">
                   Evidence {attachments.length > 0 ? `(${attachments.length})` : ""}
                 </p>
                 {attachments.length > 0 && (
@@ -1078,7 +1185,7 @@ export function CitizenWorkspace() {
                   type="button"
                   disabled={chatLoading}
                   onClick={() => photoInputRef.current?.click()}
-                  className="mt-2.5 inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 hover:text-blue-800 disabled:opacity-50"
+                  className="mt-2.5 inline-flex items-center gap-1.5 text-xs font-semibold text-[#cf6d39] hover:text-[#b95c2b] disabled:opacity-50"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   Add photo evidence
@@ -1088,11 +1195,12 @@ export function CitizenWorkspace() {
           )}
         </div>
 
-        {/* Bottom Submit Actions (only when draft has real complaint info) */}
+        {/* Bottom Submit Actions */}
         {draft?.draft_id && draft?.submitted_grievance ? (
-          <div className="shrink-0 space-y-2.5 border-t border-emerald-200 bg-emerald-50/70 px-5 py-3.5">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-800">
-              Submitted Ticket{1 + (draft.submitted_grievance.additional_grievances?.length || 0) > 1 ? "s" : ""} ({1 + (draft.submitted_grievance.additional_grievances?.length || 0)})
+          <div className="shrink-0 space-y-2 border-t border-[#dfd9ce] bg-[#faf8f4] px-5 py-3.5">
+            <p className="font-mono text-[11px] font-semibold uppercase tracking-wide text-emerald-700">
+              Submitted (
+              {1 + (draft.submitted_grievance.additional_grievances?.length || 0)})
             </p>
             <div className="space-y-1.5">
               {[
@@ -1100,101 +1208,93 @@ export function CitizenWorkspace() {
                 ...(draft.submitted_grievance.additional_grievances || []),
               ].map((g) => (
                 <button
+                  suppressHydrationWarning
                   key={g.id}
                   type="button"
-                  onClick={() => router.push(`/citizen/grievances/${g.id}`)}
-                  className="flex w-full items-center justify-between rounded-lg border border-emerald-200 bg-white px-3 py-2 text-left text-xs transition hover:border-emerald-400"
+                  onClick={() => openComplaintDetail(g.id)}
+                  className="flex w-full items-center justify-between rounded-[10px] border border-[#d6cfc2] bg-white px-3 py-2 text-left text-xs transition hover:border-[#cf6d39]"
                 >
-                  <div>
-                    <span className="font-semibold text-slate-900">{g.tracking_code}</span>
-                    <span className="ml-2 text-[11px] text-slate-500">
-                      {g.status} • Dept {g.department_id}
-                    </span>
-                  </div>
-                  <ExternalLink className="h-3.5 w-3.5 text-emerald-700" />
+                  <span className="font-mono font-semibold text-[#161614]">{g.tracking_code}</span>
+                  <ExternalLink className="h-3.5 w-3.5 text-[#cf6d39]" />
                 </button>
               ))}
             </div>
-            <button
-              type="button"
-              onClick={() => resetChat()}
-              className="flex w-full items-center justify-center gap-1.5 rounded-full border border-slate-200 bg-white py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              File another complaint
-            </button>
           </div>
-        ) : draft?.draft_id && (
-          <div className="shrink-0 space-y-2 border-t border-slate-200/80 bg-white px-5 py-3.5">
-            <button
-              suppressHydrationWarning
-              type="button"
-              disabled={chatLoading || !hasRealCategory}
-              onClick={handleConfirmSubmit}
-              className={`flex w-full items-center justify-center gap-2 rounded-full py-2.5 text-xs font-semibold text-white transition-all disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500 ${
-                draftReady ? "bg-emerald-600 hover:bg-emerald-700" : "bg-blue-700 hover:bg-blue-800"
-              }`}
-            >
-              {chatLoading ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <CheckCircle2 className="h-3.5 w-3.5" />
-              )}
-              {draftReady
-                ? ext?.additional_issue_records && ext.additional_issue_records.length > 0
-                  ? `Confirm & Submit All (${1 + ext.additional_issue_records.length} Complaints)`
-                  : "Confirm & Submit Complaint"
-                : "Submit Draft"}
-            </button>
-            <div className="flex items-center justify-between gap-2 text-[11px]">
-              {draft.langfuse_trace_url ? (
-                <a
-                  href={draft.langfuse_trace_url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 text-slate-400 hover:text-blue-700"
-                >
-                  AI trace <ExternalLink className="h-3 w-3" />
-                </a>
-              ) : (
-                <span />
-              )}
+        ) : (
+          draft?.draft_id && (
+            <div className="shrink-0 space-y-2 border-t border-[#dfd9ce] bg-[#f3efe8] px-5 py-3.5">
               <button
                 suppressHydrationWarning
                 type="button"
-                disabled={chatLoading}
-                onClick={() => draft.draft_id && handleDiscardDraft(draft.draft_id)}
-                className="font-medium text-slate-400 hover:text-rose-600 disabled:opacity-50"
+                disabled={chatLoading || !hasRealCategory}
+                onClick={handleConfirmSubmit}
+                className={`flex w-full items-center justify-center gap-2 rounded-[10px] py-2.5 text-xs font-semibold text-white transition-all disabled:cursor-not-allowed disabled:bg-[#d6cfc2] disabled:text-[#78716c] ${
+                  draftReady
+                    ? "bg-[#15803d] hover:bg-[#166534]"
+                    : "bg-[#23211e] hover:bg-[#3a3631]"
+                }`}
               >
-                Discard draft
+                {chatLoading ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                )}
+                {draftReady
+                  ? ext?.additional_issue_records && ext.additional_issue_records.length > 0
+                    ? `Confirm & Submit All (${1 + ext.additional_issue_records.length})`
+                    : "Confirm & Submit"
+                  : "Submit Draft"}
               </button>
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                {draft.langfuse_trace_url ? (
+                  <a
+                    href={draft.langfuse_trace_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 font-mono text-[#78716c] hover:text-[#cf6d39]"
+                  >
+                    AI trace <ExternalLink className="h-3 w-3" />
+                  </a>
+                ) : (
+                  <span />
+                )}
+                <button
+                  suppressHydrationWarning
+                  type="button"
+                  disabled={chatLoading}
+                  onClick={() => draft.draft_id && handleDiscardDraft(draft.draft_id)}
+                  className="font-medium text-[#78716c] hover:text-rose-600 disabled:opacity-50"
+                >
+                  Discard draft
+                </button>
+              </div>
             </div>
-          </div>
+          )
         )}
       </div>
     );
   };
 
-  // Composer bar — separate curved card in Chat view (exact Image 1 gap & curve!), sleek pill in Home view
+  // Composer bar — warm cream card matching exact SPACE reference!
   const renderComposer = (docked: boolean) => (
     <div
       className={
         docked
-          ? "shrink-0 rounded-[20px] border border-slate-200/80 bg-white px-3.5 py-2.5 shadow-[0_4px_20px_-12px_rgba(15,23,42,0.1)]"
+          ? "shrink-0 rounded-[16px] bg-[#f3efe8] px-4 py-3"
           : "mx-auto w-full max-w-2xl px-4 pb-6 pt-2 sm:px-6"
       }
     >
       {(pendingPhoto || audioBlob || micError) && (
         <div className="mb-2 flex flex-wrap items-center gap-2">
           {audioBlob && (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-medium text-slate-700">
-              <Mic className="h-3 w-3 text-blue-700" />
+            <span className="inline-flex items-center gap-1.5 rounded-[8px] border border-[#d6cfc2] bg-[#faf8f4] px-2.5 py-1 text-xs font-medium text-[#292524]">
+              <Mic className="h-3 w-3 text-[#cf6d39]" />
               Voice clip ({Math.max(1, Math.round(audioBlob.size / 1024))} KB)
               <button
                 suppressHydrationWarning
                 type="button"
                 onClick={() => setAudioBlob(null)}
-                className="ml-0.5 hover:text-slate-950"
+                className="ml-0.5 hover:text-[#161614]"
                 aria-label="Remove audio"
               >
                 <X className="h-3 w-3" />
@@ -1202,14 +1302,14 @@ export function CitizenWorkspace() {
             </span>
           )}
           {pendingPhoto && (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-medium text-blue-800">
+            <span className="inline-flex items-center gap-1.5 rounded-[8px] border border-[#cf6d39]/30 bg-[#cf6d39]/10 px-2.5 py-1 text-xs font-medium text-[#c2410c]">
               <ImagePlus className="h-3 w-3" />
               <span className="max-w-[180px] truncate">{pendingPhoto.name}</span>
               <button
                 suppressHydrationWarning
                 type="button"
                 onClick={() => setPendingPhoto(null)}
-                className="ml-0.5 hover:text-blue-950"
+                className="ml-0.5 hover:text-[#161614]"
                 aria-label="Remove photo"
               >
                 <X className="h-3 w-3" />
@@ -1220,12 +1320,25 @@ export function CitizenWorkspace() {
         </div>
       )}
 
+      {/* Mode chips row (compact SPACE-style chips above input when docked) */}
+      {docked && (
+        <div className="mb-2 flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-[8px] border border-[#e0d9cc] bg-[#faf8f4] px-2.5 py-1 text-[11px] font-medium text-[#292524]">
+            <Sparkles className="h-3 w-3 text-[#cf6d39]" />
+            Civic Intake
+          </span>
+          <span className="inline-flex items-center gap-1.5 rounded-[8px] border border-[#e0d9cc] bg-[#faf8f4] px-2.5 py-1 font-mono text-[11px] font-medium text-[#57534e]">
+            AUTO · MR / HI / EN
+          </span>
+        </div>
+      )}
+
       <form
         onSubmit={handleComposerSubmit}
         className={
           docked
             ? "flex items-end gap-2"
-            : "flex items-end gap-2 rounded-full border border-slate-200/90 bg-white px-3 py-2 shadow-[0_10px_30px_-14px_rgba(15,23,42,0.14)] transition-all focus-within:border-blue-300"
+            : "flex items-end gap-2 rounded-[14px] border border-[#ddd6ca] bg-[#faf8f4] px-3 py-2 transition-colors focus-within:border-[#cf6d39]/70"
         }
       >
         <input
@@ -1244,7 +1357,7 @@ export function CitizenWorkspace() {
             disabled={chatLoading}
             onClick={() => photoInputRef.current?.click()}
             title="Attach photo evidence"
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-blue-700 disabled:opacity-40"
+            className="flex h-8 w-8 items-center justify-center rounded-[8px] text-[#57534e] transition-colors hover:bg-[#e8e2d7] hover:text-[#161614] disabled:opacity-40"
           >
             <Paperclip className="h-4 w-4" />
           </button>
@@ -1254,10 +1367,10 @@ export function CitizenWorkspace() {
             disabled={chatLoading}
             onClick={toggleRecording}
             title={recording ? "Stop recording" : "Record voice (MR / HI / EN)"}
-            className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors disabled:opacity-40 ${
+            className={`flex h-8 w-8 items-center justify-center rounded-[8px] transition-colors disabled:opacity-40 ${
               recording
                 ? "bg-rose-600 text-white animate-pulse"
-                : "text-slate-400 hover:bg-slate-100 hover:text-blue-700"
+                : "text-[#57534e] hover:bg-[#e8e2d7] hover:text-[#161614]"
             }`}
           >
             {recording ? <Square className="h-3.5 w-3.5" /> : <Mic className="h-4 w-4" />}
@@ -1275,57 +1388,44 @@ export function CitizenWorkspace() {
               ? "Add location, duration, or reply..."
               : "Describe your complaint in Marathi, Hindi, or English..."
           }
-          className="max-h-24 min-h-[36px] flex-1 resize-none bg-transparent px-1.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
+          className="max-h-24 min-h-[34px] flex-1 resize-none bg-transparent px-1 py-1.5 font-mono text-[13px] text-[#161614] placeholder:text-[#8c857a] focus:outline-none"
         />
 
-        {docked ? (
-          <button
-            suppressHydrationWarning
-            type="submit"
-            disabled={chatLoading || (!complaintText.trim() && !audioBlob && !pendingPhoto)}
-            aria-label="Send message"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-700 text-white transition-all hover:bg-blue-800 disabled:bg-slate-100 disabled:text-slate-400"
-          >
-            <Send className="h-4 w-4" />
-          </button>
-        ) : (
-          <button
-            suppressHydrationWarning
-            type="submit"
-            disabled={chatLoading || (!complaintText.trim() && !audioBlob && !pendingPhoto)}
-            aria-label="Send message"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-blue-700 text-white transition-all hover:bg-blue-800 disabled:bg-slate-100 disabled:text-slate-400"
-          >
-            <ArrowUp className="h-4 w-4" />
-          </button>
-        )}
+        <button
+          suppressHydrationWarning
+          type="submit"
+          disabled={chatLoading || (!complaintText.trim() && !audioBlob && !pendingPhoto)}
+          aria-label="Send message"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-[#cf6d39] text-white transition-all hover:bg-[#b95c2b] disabled:bg-[#dfd8cc] disabled:text-[#8c857a]"
+        >
+          {docked ? <Send className="h-4 w-4" /> : <ArrowUp className="h-4 w-4" />}
+        </button>
       </form>
     </div>
   );
 
-  // Minimal clean sidebar (curved white card floating on mist background)
+  // Dark Warm Charcoal Sidebar (Exact SPACE reference!)
   const renderSidebarInner = (isMobile = false) => {
     const collapsed = !isMobile && sidebarCollapsed;
 
     return (
       <div
-        className={`flex h-full flex-col bg-white ${
-          isMobile
-            ? ""
-            : "rounded-[22px] border border-slate-200/80 shadow-[0_4px_20px_-12px_rgba(15,23,42,0.08)] overflow-hidden"
+        className={`flex h-full flex-col bg-[#282622] text-[#e8e3da] ${
+          isMobile ? "" : "overflow-hidden rounded-[18px] border border-white/[0.10] shadow-lg"
         }`}
       >
+        {/* Brand Row */}
         <div
-          className={`flex items-center gap-2.5 px-3.5 py-4 ${
+          className={`flex items-center px-3.5 pb-4 pt-4 ${
             collapsed ? "justify-center" : "justify-between"
           }`}
         >
           {!collapsed && (
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-700 text-xs font-bold text-white">
-                {getInitials(user.full_name)}
+            <div className="flex items-center gap-2 min-w-0">
+              <Sparkles className="h-5 w-5 shrink-0 text-white" />
+              <span className="truncate text-[16px] font-bold tracking-[0.06em] text-white uppercase">
+                SETU
               </span>
-              <span className="truncate text-sm font-semibold text-slate-900">{firstName}</span>
             </div>
           )}
           {!isMobile ? (
@@ -1334,7 +1434,7 @@ export function CitizenWorkspace() {
               type="button"
               onClick={() => setSidebarCollapsed((p) => !p)}
               title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-              className="rounded-full p-1.5 text-slate-400 transition-colors hover:bg-slate-200/60 hover:text-slate-700"
+              className="rounded-[8px] p-1.5 text-[#8f8a82] transition-colors hover:bg-white/[0.06] hover:text-white"
             >
               {collapsed ? (
                 <PanelLeftOpen className="h-4 w-4" />
@@ -1347,14 +1447,15 @@ export function CitizenWorkspace() {
               suppressHydrationWarning
               type="button"
               onClick={() => setMobileMenuOpen(false)}
-              className="rounded-full p-1.5 text-slate-400 hover:bg-slate-200/60"
+              className="rounded-[8px] p-1.5 text-[#8f8a82] hover:bg-white/[0.06] hover:text-white"
             >
               <X className="h-4 w-4" />
             </button>
           )}
         </div>
 
-        <nav className="mt-1 space-y-1 px-2.5">
+        {/* Navigation */}
+        <nav className="mt-1 space-y-1 px-2">
           {navItems.map((item) => {
             const Icon = item.icon;
             return (
@@ -1364,28 +1465,28 @@ export function CitizenWorkspace() {
                 type="button"
                 title={collapsed ? item.label : undefined}
                 onClick={item.onClick}
-                className={`flex w-full items-center gap-2.5 rounded-full px-3 py-2 text-[13px] font-medium transition-all ${
+                className={`flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2.5 text-[13px] font-medium transition-all ${
                   collapsed ? "justify-center" : "justify-between"
                 } ${
                   item.active
-                    ? "bg-white text-slate-900 shadow-sm ring-1 ring-slate-200/70"
-                    : "text-slate-600 hover:bg-slate-200/50 hover:text-slate-900"
+                    ? "bg-[#3a332d] text-[#f2aa82]"
+                    : "text-[#b6afa5] hover:bg-white/[0.06] hover:text-[#f3efe8]"
                 }`}
               >
                 <span className="flex items-center gap-2.5 min-w-0">
                   <Icon
                     className={`h-4 w-4 shrink-0 ${
-                      item.active ? "text-blue-700" : "text-slate-400"
+                      item.active ? "text-[#cf6d39]" : "text-[#8a857d]"
                     }`}
                   />
                   {!collapsed && <span className="truncate">{item.label}</span>}
                 </span>
                 {!collapsed && item.badge !== undefined && (
                   <span
-                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                    className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ${
                       item.id === "notifications"
-                        ? "bg-blue-700 text-white"
-                        : "bg-slate-200/80 text-slate-600"
+                        ? "bg-[#cf6d39] text-white"
+                        : "bg-white/[0.08] text-[#cfcac2]"
                     }`}
                   >
                     {item.badge}
@@ -1396,27 +1497,17 @@ export function CitizenWorkspace() {
           })}
         </nav>
 
-        <div className="mt-auto p-3 space-y-2">
+        {/* Bottom Profile + Language + Rounded Sign Out */}
+        <div className="mt-auto space-y-2.5 border-t border-white/[0.06] px-2.5 py-3.5">
           {!collapsed && (
-            <select
-              suppressHydrationWarning
-              value={uiLang}
-              onChange={(e) => {
-                const next = e.target.value as UILangPref;
-                setUiLang(next);
-                if (!draft && messages.length === 1 && messages[0].id === "welcome") {
-                  setMessages([{ id: "welcome", sender: "assistant", text: WELCOME_MESSAGES[next] }]);
-                }
-              }}
-              aria-label="Assistant language"
-              className="w-full rounded-full border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
-            >
-              <option value="auto">Auto · MR / HI / EN</option>
-              <option value="mr">मराठी (Marathi)</option>
-              <option value="hi">हिन्दी (Hindi)</option>
-              <option value="en">English</option>
-            </select>
+            <div className="flex items-center gap-2.5 px-1.5">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#3f3a34] text-[11px] font-bold text-[#f3efe8]">
+                {getInitials(user.full_name)}
+              </span>
+              <span className="truncate text-xs font-medium text-[#e8e3da]">{firstName}</span>
+            </div>
           )}
+
           <button
             suppressHydrationWarning
             type="button"
@@ -1425,7 +1516,7 @@ export function CitizenWorkspace() {
               router.push("/login");
             }}
             title={collapsed ? "Sign out" : undefined}
-            className={`flex w-full items-center justify-center gap-2 rounded-full border border-slate-200 bg-white py-2 text-xs font-semibold text-slate-700 shadow-sm transition-all hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 active:scale-[0.98] ${
+            className={`flex w-full items-center justify-center gap-2 rounded-full border border-white/[0.12] bg-[#201e1b] py-2 text-xs font-semibold text-[#d6d1c8] transition-all hover:border-[#cf6d39]/50 hover:bg-[#3a332d] hover:text-[#e89f74] active:scale-[0.98] ${
               collapsed ? "px-0" : "px-4"
             }`}
           >
@@ -1438,22 +1529,22 @@ export function CitizenWorkspace() {
   };
 
   return (
-    <div className="flex h-dvh w-full gap-2.5 overflow-hidden bg-[#eef2f7] p-2 sm:p-2.5 lg:gap-3 lg:p-3">
-      {/* Desktop Left Sidebar */}
+    <div className="flex h-dvh w-full gap-2.5 overflow-hidden bg-[#1a1916] p-2.5 sm:p-3 lg:gap-3">
+      {/* Desktop Dark Sidebar */}
       <aside
         className={`hidden shrink-0 transition-all duration-200 lg:block ${
-          sidebarCollapsed ? "w-[68px]" : "w-[228px]"
+          sidebarCollapsed ? "w-[64px]" : "w-[216px]"
         }`}
       >
         {renderSidebarInner(false)}
       </aside>
 
-      {/* Mobile Left Drawer */}
+      {/* Mobile Dark Drawer */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden" onClick={() => setMobileMenuOpen(false)}>
-          <div className="fixed inset-0 bg-slate-950/35 backdrop-blur-sm" />
+          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm" />
           <div
-            className="relative z-10 h-full w-[256px] bg-white shadow-xl"
+            className="relative z-10 h-full w-[248px] overflow-hidden rounded-r-[18px] bg-[#282622] shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             {renderSidebarInner(true)}
@@ -1461,182 +1552,163 @@ export function CitizenWorkspace() {
         </div>
       )}
 
-      {/* Main Content Split (Curved Bento Panes with Crisp Gaps — EXACT Image 1!) */}
-      <div className="relative flex min-w-0 flex-1 gap-2.5 overflow-hidden lg:gap-3">
+      {/* Main Content Split (Warm Cream Cards Inside Obsidian Frame) */}
+      <div className="relative flex min-w-0 flex-1 gap-2.5 overflow-hidden">
         {/* Center Column */}
         <div
           className={`flex min-w-0 flex-1 flex-col ${
             view === "chat"
               ? "gap-2.5"
-              : "overflow-hidden rounded-[22px] border border-slate-200/80 bg-white shadow-[0_4px_20px_-12px_rgba(15,23,42,0.08)]"
+              : "overflow-hidden rounded-[16px] bg-[#f3efe8]"
           }`}
         >
-          {/* Mobile menu icon on non-chat views */}
+          {/* Mobile menu trigger on non-chat views */}
           {view !== "chat" && (
             <button
               suppressHydrationWarning
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="fixed left-5 top-5 z-20 flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 shadow-sm lg:hidden"
+              className="fixed left-4 top-4 z-20 flex h-9 w-9 items-center justify-center rounded-[10px] border border-[#d6cfc2] bg-[#faf8f4] text-[#161614] shadow-sm lg:hidden"
               aria-label="Open menu"
             >
               <Menu className="h-4 w-4" />
             </button>
           )}
 
-          {/* ========== CHAT VIEW (Curved Chat Card + Separate Curved Composer Card!) ========== */}
+          {/* ========== CHAT VIEW (Exact SPACE Layout & Colors!) ========== */}
           {view === "chat" && (
             <>
-              <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[22px] border border-slate-200/80 bg-white shadow-[0_4px_20px_-12px_rgba(15,23,42,0.08)]">
-              <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-slate-100 bg-white px-4 sm:px-5">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <button
-                    suppressHydrationWarning
-                    type="button"
-                    onClick={() => setMobileMenuOpen(true)}
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50 lg:hidden"
-                    aria-label="Open menu"
-                  >
-                    <Menu className="h-4 w-4" />
-                  </button>
-                  <CategoryIcon className="h-4 w-4 shrink-0 text-blue-700" />
-                  <h1 className="truncate text-[15px] font-semibold tracking-tight text-slate-900">
-                    {categoryTitle}
-                  </h1>
-                  {draftReady && (
-                    <span className="hidden items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 sm:inline-flex">
-                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                      Ready
-                    </span>
-                  )}
-                </div>
-
-                <div className="flex shrink-0 items-center gap-2">
-                  <button
-                    suppressHydrationWarning
-                    type="button"
-                    onClick={() => resetChat()}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50/80 px-3 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">New chat</span>
-                  </button>
-
-                  {/* Desktop toggle when Details panel is collapsed */}
-                  {!detailsOpen && (
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[16px] bg-[#f3efe8]">
+                <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[#dfd9ce] px-4 sm:px-5">
+                  <div className="flex items-center gap-2.5 min-w-0">
                     <button
                       suppressHydrationWarning
                       type="button"
-                      onClick={() => setDetailsOpen(true)}
-                      className="hidden items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50/80 px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 lg:inline-flex"
+                      onClick={() => setMobileMenuOpen(true)}
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] border border-[#d6cfc2] bg-[#faf8f4] text-[#44403c] lg:hidden"
+                      aria-label="Open menu"
                     >
-                      <PanelRightOpen className="h-3.5 w-3.5" />
-                      Details
+                      <Menu className="h-4 w-4" />
                     </button>
-                  )}
+                    <CategoryIcon className="h-4 w-4 shrink-0 text-[#cf6d39]" />
+                    <h1 className="truncate text-[15px] font-semibold tracking-tight text-[#161614]">
+                      {categoryTitle}
+                    </h1>
+                    {draftReady && (
+                      <span className="hidden items-center gap-1 rounded-[6px] bg-[#22c55e]/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#15803d] sm:inline-flex">
+                        <span className="h-1.5 w-1.5 rounded-full bg-[#22c55e]" />
+                        Ready
+                      </span>
+                    )}
+                  </div>
 
-                  {/* Mobile manual Details button (NEVER auto-pops on prompt!) */}
-                  <button
-                    suppressHydrationWarning
-                    type="button"
-                    onClick={() => setMobileDetailsOpen(true)}
-                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-xs font-medium lg:hidden ${
-                      draftReady
-                        ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                        : "border-slate-200 bg-slate-50/80 text-slate-700"
-                    }`}
-                  >
-                    <PanelRightOpen className="h-3.5 w-3.5" />
-                    <span>Details</span>
-                  </button>
-                </div>
-              </header>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      suppressHydrationWarning
+                      type="button"
+                      onClick={() => resetChat()}
+                      className="inline-flex items-center gap-1.5 rounded-[10px] border border-[#d6cfc2] bg-[#faf8f4] px-3 py-1.5 text-xs font-medium text-[#292524] transition-colors hover:bg-[#e9e3d8]"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span className="hidden sm:inline">New chat</span>
+                    </button>
 
-              <main className="no-scrollbar flex-1 overflow-y-auto bg-white px-4 py-5 sm:px-6">
-                <div className="mx-auto max-w-2xl space-y-4">
-                  {chatError && (
-                    <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800">
-                      {chatError}
-                    </div>
-                  )}
+                    {!detailsOpen && (
+                      <button
+                        suppressHydrationWarning
+                        type="button"
+                        onClick={() => setDetailsOpen(true)}
+                        className="hidden items-center gap-1.5 rounded-[10px] border border-[#d6cfc2] bg-[#faf8f4] px-3 py-1.5 text-xs font-medium text-[#292524] transition-colors hover:bg-[#e9e3d8] lg:inline-flex"
+                      >
+                        <PanelRightOpen className="h-3.5 w-3.5" />
+                        Details
+                      </button>
+                    )}
 
-                  {messages.map((m) => (
-                    <div
-                      key={m.id}
-                      className={`flex items-start gap-2.5 ${
-                        m.sender === "citizen" ? "justify-end" : "justify-start"
+                    <button
+                      suppressHydrationWarning
+                      type="button"
+                      onClick={() => setMobileDetailsOpen(true)}
+                      className={`inline-flex items-center gap-1.5 rounded-[10px] border px-2.5 py-1.5 text-xs font-medium lg:hidden ${
+                        draftReady
+                          ? "border-[#22c55e]/40 bg-[#22c55e]/15 text-[#15803d]"
+                          : "border-[#d6cfc2] bg-[#faf8f4] text-[#292524]"
                       }`}
                     >
-                      {m.sender === "assistant" && (
-                        <span
-                          className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${
-                            m.isGuardrail
-                              ? "bg-amber-100 text-amber-700"
-                              : "bg-blue-50 text-blue-700"
-                          }`}
-                        >
-                          {m.isGuardrail ? (
-                            <ShieldAlert className="h-3.5 w-3.5" />
-                          ) : (
-                            <Sparkles className="h-3.5 w-3.5" />
-                          )}
-                        </span>
-                      )}
+                      <PanelRightOpen className="h-3.5 w-3.5" />
+                      <span>Details</span>
+                    </button>
+                  </div>
+                </header>
 
+                <main className="no-scrollbar flex-1 overflow-y-auto px-4 py-5 sm:px-6">
+                  <div className="mx-auto max-w-2xl space-y-4">
+                    {chatError && (
+                      <div className="rounded-[12px] border border-rose-300 bg-rose-50 px-4 py-2.5 text-xs text-rose-900">
+                        {chatError}
+                      </div>
+                    )}
+
+                    {messages.map((m) => (
                       <div
-                        className={`max-w-[84%] space-y-2 rounded-[18px] px-4 py-3 text-sm leading-relaxed ${
-                          m.sender === "citizen"
-                            ? "rounded-br-[6px] bg-blue-700 text-white shadow-sm"
-                            : m.isGuardrail
-                              ? "rounded-bl-[6px] border border-amber-200 bg-amber-50 text-amber-950"
-                              : "rounded-bl-[6px] border border-slate-200/70 bg-[#f5f7fb] text-slate-800"
+                        key={m.id}
+                        className={`flex items-start gap-2.5 ${
+                          m.sender === "citizen" ? "justify-end" : "justify-start"
                         }`}
                       >
-                        <div className="whitespace-pre-line">{m.text}</div>
-                        {m.trackingPreview && (
-                          <div className="rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-700">
-                            <div className="font-mono font-bold text-slate-900">
-                              {m.trackingPreview.tracking_code}
+                        <div
+                          className={`max-w-[85%] space-y-2 rounded-[14px] px-4 py-3 text-[13.5px] leading-relaxed ${
+                            m.sender === "citizen"
+                              ? "rounded-br-[4px] border border-[#e8d2c4] bg-[#f4e7de] font-medium text-[#3b2113]"
+                              : m.isGuardrail
+                                ? "rounded-bl-[4px] border border-amber-300 bg-amber-50 font-mono text-xs text-amber-950"
+                                : "rounded-bl-[4px] border border-[#e3ddd2] bg-[#faf8f4] font-mono text-[13px] text-[#1c1917]"
+                          }`}
+                        >
+                          <div className="whitespace-pre-line">{m.text}</div>
+                          {m.trackingPreview && (
+                            <div className="rounded-[10px] border border-[#ddd6ca] bg-[#f3efe8] p-3 text-xs text-[#292524]">
+                              <div className="font-mono font-bold text-[#161614]">
+                                {m.trackingPreview.tracking_code}
+                              </div>
+                              <div className="mt-0.5">
+                                Status: <strong>{m.trackingPreview.status}</strong> · Dept:{" "}
+                                {m.trackingPreview.department_id} · SLA:{" "}
+                                {m.trackingPreview.sla_days}d
+                              </div>
                             </div>
-                            <div className="mt-0.5">
-                              Status: <strong>{m.trackingPreview.status}</strong> · Dept:{" "}
-                              {m.trackingPreview.department_id} · SLA:{" "}
-                              {m.trackingPreview.sla_days}d
-                            </div>
-                          </div>
+                          )}
+                        </div>
+
+                        {m.sender === "citizen" && (
+                          <span className="mt-0.5 hidden h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#e6dfd4] text-[#57534e] sm:flex">
+                            <User className="h-3.5 w-3.5" />
+                          </span>
                         )}
                       </div>
+                    ))}
 
-                      {m.sender === "citizen" && (
-                        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-600">
-                          <User className="h-3.5 w-3.5" />
-                        </span>
-                      )}
-                    </div>
-                  ))}
+                    {chatLoading && <ChatMessageSkeleton />}
 
-                  {/* Shimmer skeleton instead of plain spinner */}
-                  {chatLoading && <ChatMessageSkeleton />}
-
-                  <div ref={messagesEndRef} />
-                </div>
-              </main>
+                    <div ref={messagesEndRef} />
+                  </div>
+                </main>
               </div>
 
               {renderComposer(true)}
             </>
           )}
 
-          {/* ========== HOME VIEW (Calm, Zero-Scroll + Snapshot Graph) ========== */}
+          {/* ========== HOME VIEW (Calm Warm Cream Dashboard + Snapshot Graph) ========== */}
           {view === "home" && (
             <>
               <main className="flex flex-1 flex-col justify-center overflow-hidden">
                 <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-5 sm:px-6">
                   <div className="pt-2">
-                    <h1 className="inline-block rounded-2xl bg-sky-100 px-4 py-1.5 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
+                    <h1 className="inline-block rounded-[12px] bg-[#cf6d39]/12 px-4 py-1.5 text-2xl font-bold tracking-tight text-[#161614] sm:text-3xl">
                       Welcome, {firstName}!
                     </h1>
-                    <p className="mt-2 text-2xl font-semibold tracking-tight text-slate-400 sm:text-[28px]">
+                    <p className="mt-2 text-2xl font-semibold tracking-tight text-[#78716c] sm:text-[28px]">
                       How can I help you today?
                     </p>
                   </div>
@@ -1646,7 +1718,7 @@ export function CitizenWorkspace() {
                     suppressHydrationWarning
                     type="button"
                     onClick={() => setView("records")}
-                    className="group flex w-full flex-col items-center gap-5 rounded-3xl border border-slate-200/90 bg-white p-5 text-left shadow-[0_6px_28px_-16px_rgba(15,23,42,0.12)] transition-all hover:border-blue-300 hover:shadow-[0_10px_32px_-16px_rgba(29,78,216,0.2)] sm:flex-row sm:p-6"
+                    className="group flex w-full flex-col items-center gap-5 rounded-[16px] border border-[#e0d9cc] bg-[#faf8f4] p-5 text-left transition-all hover:border-[#cf6d39]/60 sm:flex-row sm:p-6"
                   >
                     <ComplaintDonut
                       total={stats.total}
@@ -1657,26 +1729,28 @@ export function CitizenWorkspace() {
 
                     <div className="w-full flex-1 space-y-3">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-semibold text-slate-900">
+                        <span className="text-sm font-semibold text-[#161614]">
                           Complaint Snapshot
                         </span>
-                        <span className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 transition-transform group-hover:translate-x-0.5">
+                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#cf6d39] transition-transform group-hover:translate-x-0.5">
                           View all <ArrowRight className="h-3.5 w-3.5" />
                         </span>
                       </div>
 
                       <div className="space-y-2 text-xs">
                         <div className="space-y-1">
-                          <div className="flex items-center justify-between text-slate-600">
+                          <div className="flex items-center justify-between text-[#57534e]">
                             <span className="flex items-center gap-1.5">
-                              <span className="h-2 w-2 rounded-full bg-blue-700" />
+                              <span className="h-2 w-2 rounded-full bg-[#cf6d39]" />
                               In Progress
                             </span>
-                            <span className="font-semibold text-slate-900">{stats.active}</span>
+                            <span className="font-mono font-semibold text-[#161614]">
+                              {stats.active}
+                            </span>
                           </div>
-                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#e6dfd4]">
                             <div
-                              className="h-full rounded-full bg-blue-700 transition-all duration-500"
+                              className="h-full rounded-full bg-[#cf6d39] transition-all duration-500"
                               style={{
                                 width: `${stats.total > 0 ? Math.max(stats.active > 0 ? 10 : 0, (stats.active / stats.total) * 100) : 0}%`,
                               }}
@@ -1685,16 +1759,18 @@ export function CitizenWorkspace() {
                         </div>
 
                         <div className="space-y-1">
-                          <div className="flex items-center justify-between text-slate-600">
+                          <div className="flex items-center justify-between text-[#57534e]">
                             <span className="flex items-center gap-1.5">
-                              <span className="h-2 w-2 rounded-full bg-slate-500" />
+                              <span className="h-2 w-2 rounded-full bg-[#57534e]" />
                               Pending Review
                             </span>
-                            <span className="font-semibold text-slate-900">{stats.review}</span>
+                            <span className="font-mono font-semibold text-[#161614]">
+                              {stats.review}
+                            </span>
                           </div>
-                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#e6dfd4]">
                             <div
-                              className="h-full rounded-full bg-slate-500 transition-all duration-500"
+                              className="h-full rounded-full bg-[#57534e] transition-all duration-500"
                               style={{
                                 width: `${stats.total > 0 ? Math.max(stats.review > 0 ? 10 : 0, (stats.review / stats.total) * 100) : 0}%`,
                               }}
@@ -1703,16 +1779,18 @@ export function CitizenWorkspace() {
                         </div>
 
                         <div className="space-y-1">
-                          <div className="flex items-center justify-between text-slate-600">
+                          <div className="flex items-center justify-between text-[#57534e]">
                             <span className="flex items-center gap-1.5">
-                              <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                              <span className="h-2 w-2 rounded-full bg-[#16a34a]" />
                               Resolved
                             </span>
-                            <span className="font-semibold text-slate-900">{stats.resolved}</span>
+                            <span className="font-mono font-semibold text-[#161614]">
+                              {stats.resolved}
+                            </span>
                           </div>
-                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#e6dfd4]">
                             <div
-                              className="h-full rounded-full bg-emerald-500 transition-all duration-500"
+                              className="h-full rounded-full bg-[#16a34a] transition-all duration-500"
                               style={{
                                 width: `${stats.total > 0 ? Math.max(stats.resolved > 0 ? 10 : 0, (stats.resolved / stats.total) * 100) : 0}%`,
                               }}
@@ -1733,9 +1811,9 @@ export function CitizenWorkspace() {
                           key={item.id}
                           type="button"
                           onClick={() => void sendPromptMessage(item.prompt)}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 transition-all hover:border-blue-300 hover:bg-blue-50/50 hover:text-blue-800"
+                          className="inline-flex items-center gap-1.5 rounded-[10px] border border-[#ddd6ca] bg-[#faf8f4] px-3.5 py-2 text-xs font-medium text-[#292524] transition-all hover:border-[#cf6d39]/60 hover:text-[#cf6d39]"
                         >
-                          <Icon className="h-3.5 w-3.5 text-blue-700" />
+                          <Icon className="h-3.5 w-3.5 text-[#cf6d39]" />
                           {item.label}
                         </button>
                       );
@@ -1747,17 +1825,17 @@ export function CitizenWorkspace() {
             </>
           )}
 
-          {/* ========== RECORDS VIEW ========== */}
+          {/* ========== RECORDS VIEW (Date-Sorted & Grouped) ========== */}
           {view === "records" && (
             <main className="no-scrollbar flex-1 overflow-y-auto">
-              <div className="mx-auto max-w-3xl space-y-5 px-5 py-8 sm:px-6">
+              <div className="mx-auto max-w-3xl space-y-5 px-5 py-7 sm:px-7">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+                    <h1 className="text-2xl font-bold tracking-tight text-[#161614]">
                       My Complaints
                     </h1>
-                    <p className="mt-0.5 text-xs text-slate-500">
-                      View, search, and open any grievance you have submitted.
+                    <p className="mt-0.5 font-mono text-xs text-[#78716c]">
+                      Sorted by submission date · click any record to open
                     </p>
                   </div>
                   <button
@@ -1767,7 +1845,7 @@ export function CitizenWorkspace() {
                       resetChat();
                       setView("chat");
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800"
+                    className="inline-flex items-center gap-1.5 rounded-[10px] bg-[#23211e] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3a3631]"
                   >
                     <MessageSquarePlus className="h-3.5 w-3.5" /> New Complaint
                   </button>
@@ -1775,13 +1853,13 @@ export function CitizenWorkspace() {
 
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="relative flex-1 min-w-[200px]">
-                    <Search className="absolute left-3.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                    <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#8c857a]" />
                     <input
                       suppressHydrationWarning
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                       placeholder="Search ticket code, issue, taluka..."
-                      className="w-full rounded-full border border-slate-200 bg-slate-50/70 py-2 pl-9 pr-4 text-xs focus:border-blue-600 focus:bg-white focus:outline-none"
+                      className="w-full rounded-[10px] border border-[#ddd6ca] bg-[#faf8f4] py-2 pl-9 pr-3 text-xs text-[#161614] placeholder:text-[#8c857a] focus:border-[#cf6d39] focus:outline-none"
                     />
                   </div>
                   {["ALL", "Pending Human Review", "In Progress", "Resolved"].map((st) => (
@@ -1790,15 +1868,24 @@ export function CitizenWorkspace() {
                       key={st}
                       type="button"
                       onClick={() => setStatusFilter(st)}
-                      className={`rounded-full border px-3 py-1.5 text-[11px] font-medium transition-colors ${
+                      className={`rounded-[10px] border px-3 py-1.5 text-[11px] font-medium transition-colors ${
                         statusFilter === st
-                          ? "border-blue-700 bg-blue-700 text-white"
-                          : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                          ? "border-[#161614] bg-[#161614] text-white"
+                          : "border-[#ddd6ca] bg-[#faf8f4] text-[#44403c] hover:border-[#cf6d39]/50"
                       }`}
                     >
                       {st === "ALL" ? "All" : st === "Pending Human Review" ? "In Review" : st}
                     </button>
                   ))}
+                  <button
+                    suppressHydrationWarning
+                    type="button"
+                    onClick={() => setSortOrder((p) => (p === "newest" ? "oldest" : "newest"))}
+                    className="inline-flex items-center gap-1 rounded-[10px] border border-[#ddd6ca] bg-[#faf8f4] px-3 py-1.5 text-[11px] font-medium text-[#292524] transition-colors hover:border-[#cf6d39] hover:text-[#cf6d39]"
+                  >
+                    <ArrowUpDown className="h-3 w-3" />
+                    {sortOrder === "newest" ? "Newest" : "Oldest"}
+                  </button>
                 </div>
 
                 {grievancesQ.isLoading && (
@@ -1806,59 +1893,345 @@ export function CitizenWorkspace() {
                     {[1, 2, 3].map((i) => (
                       <div
                         key={i}
-                        className="h-24 animate-pulse rounded-2xl border border-slate-200/70 bg-slate-50"
+                        className="h-24 animate-pulse rounded-[14px] border border-[#e0d9cc] bg-[#faf8f4]"
                       />
                     ))}
                   </div>
                 )}
                 {grievancesQ.error && (
-                  <div className="rounded-2xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
+                  <div className="rounded-[12px] border border-rose-300 bg-rose-50 p-3 text-xs text-rose-900">
                     {grievancesQ.error.message}
                   </div>
                 )}
                 {!grievancesQ.isLoading && filteredGrievances.length === 0 && (
-                  <div className="rounded-2xl border border-dashed border-slate-200 p-10 text-center">
-                    <p className="text-sm font-medium text-slate-700">No complaints found</p>
-                    <p className="mt-1 text-xs text-slate-400">
+                  <div className="rounded-[14px] border border-dashed border-[#d6cfc2] p-10 text-center">
+                    <p className="text-sm font-medium text-[#44403c]">No complaints found</p>
+                    <p className="mt-1 text-xs text-[#78716c]">
                       Start a new complaint chat or adjust your filter.
                     </p>
                   </div>
                 )}
 
-                <div className="space-y-2.5">
-                  {filteredGrievances.map((g) => (
-                    <Link
-                      key={g.id}
-                      href={`/citizen/grievances/${g.id}`}
-                      className="block rounded-2xl border border-slate-200/80 bg-white p-4 transition-all hover:border-blue-300 hover:shadow-sm"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono text-xs font-bold text-slate-900">
-                            {g.tracking_code}
-                          </span>
-                          <PriorityBadge priority={g.priority} />
-                          <PolicyGateBadge
-                            sensitive={g.sensitive}
-                            identityHiding={g.identity_hiding}
-                          />
-                        </div>
-                        <StatusBadge status={g.status} />
-                      </div>
-                      <p className="mt-2 text-sm text-slate-800">
-                        {g.ai_summary || "Grievance record"}
-                      </p>
-                      <div className="mt-2 flex flex-wrap items-center gap-4 text-[11px] text-slate-400">
-                        <span>Dept: {g.department_id}</span>
-                        <span>Taluka: {g.broad_location_taluka}</span>
-                        <span className="inline-flex items-center gap-1">
-                          <Clock className="h-3 w-3" />
-                          Due: {new Date(g.due_at).toLocaleDateString()}
+                <div className="space-y-5">
+                  {groupedGrievances.map((group) => (
+                    <section key={group.label} className="space-y-2.5">
+                      <div className="flex items-center gap-2 px-1">
+                        <h2 className="font-mono text-xs font-semibold text-[#57534e]">
+                          {group.label}
+                        </h2>
+                        <span className="h-px flex-1 bg-[#dfd9ce]" />
+                        <span className="font-mono text-[11px] font-medium text-[#78716c]">
+                          {group.items.length}
                         </span>
                       </div>
-                    </Link>
+                      <div className="space-y-2.5">
+                        {group.items.map((g) => (
+                          <button
+                            suppressHydrationWarning
+                            key={g.id}
+                            type="button"
+                            onClick={() => openComplaintDetail(g.id)}
+                            className="block w-full rounded-[14px] border border-[#e0d9cc] bg-[#faf8f4] p-4 text-left transition-all hover:border-[#cf6d39]/70"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-mono text-xs font-bold text-[#161614]">
+                                  {g.tracking_code}
+                                </span>
+                                <PriorityBadge priority={g.priority} />
+                                <PolicyGateBadge
+                                  sensitive={g.sensitive}
+                                  identityHiding={g.identity_hiding}
+                                />
+                              </div>
+                              <StatusBadge status={g.status} />
+                            </div>
+                            <p className="mt-2 text-sm text-[#1c1917]">
+                              {g.ai_summary || "Grievance record"}
+                            </p>
+                            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-[#78716c]">
+                              <div className="flex flex-wrap items-center gap-3">
+                                <span>Dept: {g.department_id}</span>
+                                <span>{g.broad_location_taluka}</span>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-3">
+                                <span className="inline-flex items-center gap-1 text-[#57534e]">
+                                  <Calendar className="h-3 w-3" />
+                                  {formatDateTime(g.created_at)}
+                                </span>
+                                <span className="inline-flex items-center gap-1">
+                                  <Clock className="h-3 w-3" />
+                                  Due: {formatShortDate(new Date(g.due_at))}
+                                </span>
+                              </div>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </section>
                   ))}
                 </div>
+              </div>
+            </main>
+          )}
+
+          {/* ========== INLINE COMPLAINT DETAIL VIEW ========== */}
+          {view === "detail" && (
+            <main className="no-scrollbar flex-1 overflow-y-auto">
+              <div className="mx-auto max-w-4xl space-y-5 px-5 py-6 sm:px-7">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <button
+                    suppressHydrationWarning
+                    type="button"
+                    onClick={() => {
+                      setJustSubmittedTickets([]);
+                      setView("records");
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-[10px] border border-[#d6cfc2] bg-[#faf8f4] px-3.5 py-1.5 text-xs font-semibold text-[#292524] transition-colors hover:border-[#cf6d39] hover:text-[#cf6d39]"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    My Complaints
+                  </button>
+
+                  <button
+                    suppressHydrationWarning
+                    type="button"
+                    onClick={() => {
+                      resetChat();
+                      setJustSubmittedTickets([]);
+                      setView("chat");
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-[10px] bg-[#23211e] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#3a3631]"
+                  >
+                    <MessageSquarePlus className="h-3.5 w-3.5" />
+                    New Complaint
+                  </button>
+                </div>
+
+                {justSubmittedTickets.length > 0 && (
+                  <div className="rounded-[14px] border border-emerald-300 bg-emerald-50 px-4 py-3.5">
+                    <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-emerald-900">
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                      {justSubmittedTickets.length > 1
+                        ? `All ${justSubmittedTickets.length} complaints submitted as separate tickets!`
+                        : "Complaint submitted successfully!"}
+                    </div>
+                    {justSubmittedTickets.length > 1 && (
+                      <div className="mt-2.5 flex flex-wrap gap-2">
+                        {justSubmittedTickets.map((t, idx) => {
+                          const active = t.id === selectedGrievanceId;
+                          return (
+                            <button
+                              suppressHydrationWarning
+                              key={t.id}
+                              type="button"
+                              onClick={() => setSelectedGrievanceId(t.id)}
+                              className={`rounded-[8px] px-3 py-1 font-mono text-xs font-semibold transition-all ${
+                                active
+                                  ? "bg-emerald-700 text-white"
+                                  : "border border-emerald-200 bg-white text-emerald-800 hover:bg-emerald-100"
+                              }`}
+                            >
+                              {idx + 1}. {t.tracking_code} · {t.department_id}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {detailQ.isLoading && (
+                  <div className="space-y-4">
+                    <div className="h-44 animate-pulse rounded-[14px] border border-[#e0d9cc] bg-[#faf8f4]" />
+                    <div className="h-32 animate-pulse rounded-[14px] border border-[#e0d9cc] bg-[#faf8f4]" />
+                  </div>
+                )}
+
+                {detailQ.error && (
+                  <div className="rounded-[12px] border border-rose-300 bg-rose-50 p-4 text-xs text-rose-900">
+                    {detailQ.error.message}
+                  </div>
+                )}
+
+                {detailQ.data &&
+                  (() => {
+                    const d = detailQ.data;
+                    const sortedHistory = [...d.status_history].sort(
+                      (a, b) =>
+                        new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+                    );
+                    return (
+                      <div className="space-y-5">
+                        <div className="rounded-[16px] border border-[#e0d9cc] bg-[#faf8f4] p-5 sm:p-6">
+                          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#dfd9ce] pb-4">
+                            <div>
+                              <h1 className="font-mono text-xl font-bold tracking-tight text-[#161614]">
+                                {d.grievance.tracking_code}
+                              </h1>
+                              <p className="mt-1 flex flex-wrap items-center gap-3 font-mono text-xs text-[#78716c]">
+                                <span className="inline-flex items-center gap-1">
+                                  <Calendar className="h-3.5 w-3.5" />
+                                  {formatDateTime(d.submission_date || d.grievance.created_at)}
+                                </span>
+                                <span className="inline-flex items-center gap-1">
+                                  <Clock className="h-3.5 w-3.5" />
+                                  SLA Due: {formatShortDate(new Date(d.grievance.due_at))}
+                                </span>
+                              </p>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <PriorityBadge priority={d.grievance.priority} />
+                              <PolicyGateBadge
+                                sensitive={d.grievance.sensitive}
+                                identityHiding={d.grievance.identity_hiding}
+                              />
+                              <StatusBadge status={d.grievance.status} />
+                            </div>
+                          </div>
+
+                          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                            <div className="rounded-[10px] border border-[#e3ddd2] bg-[#f3efe8] p-3">
+                              <p className="font-mono text-[10px] uppercase text-[#78716c]">Dept</p>
+                              <p className="mt-0.5 font-mono text-xs font-semibold text-[#161614]">
+                                {d.grievance.department_id}
+                              </p>
+                            </div>
+                            <div className="rounded-[10px] border border-[#e3ddd2] bg-[#f3efe8] p-3">
+                              <p className="font-mono text-[10px] uppercase text-[#78716c]">
+                                Category
+                              </p>
+                              <p className="mt-0.5 font-mono text-xs font-semibold text-[#161614]">
+                                {d.grievance.category_id}
+                              </p>
+                            </div>
+                            <div className="rounded-[10px] border border-[#e3ddd2] bg-[#f3efe8] p-3">
+                              <p className="font-mono text-[10px] uppercase text-[#78716c]">
+                                Location
+                              </p>
+                              <p className="mt-0.5 text-xs font-semibold text-[#161614]">
+                                {d.grievance.broad_location_locality
+                                  ? `${d.grievance.broad_location_locality}, ${d.grievance.broad_location_taluka}`
+                                  : d.grievance.broad_location_taluka}
+                              </p>
+                            </div>
+                            <div className="rounded-[10px] border border-[#e3ddd2] bg-[#f3efe8] p-3">
+                              <p className="font-mono text-[10px] uppercase text-[#78716c]">
+                                Language
+                              </p>
+                              <p className="mt-0.5 font-mono text-xs font-semibold uppercase text-[#161614]">
+                                {d.detected_language || "en"}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="mt-5 space-y-3">
+                            <div>
+                              <h2 className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[#78716c]">
+                                Complaint Description
+                              </h2>
+                              <p className="mt-1.5 whitespace-pre-line font-mono text-[13px] leading-relaxed text-[#1c1917]">
+                                {d.complaint_text}
+                              </p>
+                            </div>
+
+                            {d.grievance.policy_gate_reason && (
+                              <div className="rounded-[10px] border border-[#e0d9cc] bg-[#f3efe8] px-3.5 py-2.5 text-xs text-[#44403c]">
+                                <strong className="text-[#161614]">Policy Routing:</strong>{" "}
+                                {d.grievance.policy_gate_reason}
+                              </div>
+                            )}
+
+                            {d.attachments && d.attachments.length > 0 && (
+                              <AttachmentGallery attachments={d.attachments} />
+                            )}
+
+                            {d.resolution_text && (
+                              <div className="rounded-[10px] border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+                                <strong className="block font-mono text-xs uppercase tracking-wide text-emerald-700">
+                                  Officer Resolution
+                                </strong>
+                                <span className="mt-1 block">{d.resolution_text}</span>
+                              </div>
+                            )}
+                          </div>
+
+                          {d.grievance.status === "Resolved" && (
+                            <div className="mt-5 rounded-[12px] border border-[#dfd9ce] bg-[#f3efe8] p-4">
+                              <h3 className="text-sm font-semibold text-[#161614]">
+                                Verify Resolution
+                              </h3>
+                              <p className="mt-0.5 text-xs text-[#57534e]">
+                                Confirm if your issue is fixed, or dispute to automatically reopen.
+                              </p>
+                              {feedbackError && (
+                                <p className="mt-2 text-xs text-rose-700">{feedbackError}</p>
+                              )}
+                              <textarea
+                                suppressHydrationWarning
+                                rows={2}
+                                value={feedbackComment}
+                                onChange={(e) => setFeedbackComment(e.target.value)}
+                                placeholder="Optional feedback comment..."
+                                className="mt-2.5 w-full rounded-[10px] border border-[#d6cfc2] bg-[#faf8f4] p-2.5 text-xs focus:border-[#cf6d39] focus:outline-none"
+                              />
+                              <div className="mt-3 flex flex-wrap gap-2.5">
+                                <button
+                                  suppressHydrationWarning
+                                  type="button"
+                                  disabled={feedbackMut.isPending}
+                                  onClick={() => feedbackMut.mutate("CONFIRMED")}
+                                  className="rounded-[10px] bg-[#16a34a] px-4 py-2 text-xs font-semibold text-white hover:bg-[#15803d] disabled:opacity-50"
+                                >
+                                  Confirm Resolved
+                                </button>
+                                <button
+                                  suppressHydrationWarning
+                                  type="button"
+                                  disabled={feedbackMut.isPending}
+                                  onClick={() => feedbackMut.mutate("DISPUTED")}
+                                  className="rounded-[10px] bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                                >
+                                  Dispute &amp; Reopen
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="rounded-[16px] border border-[#e0d9cc] bg-[#faf8f4] p-5 sm:p-6">
+                          <h2 className="text-sm font-semibold text-[#161614]">Status History</h2>
+                          <div className="mt-4 space-y-2.5">
+                            {sortedHistory.map((h) => (
+                              <div
+                                key={h.id}
+                                className="flex flex-wrap items-start justify-between gap-2 rounded-[10px] border border-[#e3ddd2] bg-[#f3efe8] px-3.5 py-2.5 text-xs"
+                              >
+                                <div className="min-w-0">
+                                  <span className="font-semibold text-[#161614]">
+                                    {h.old_status
+                                      ? `${h.old_status} → ${h.new_status}`
+                                      : h.new_status}
+                                  </span>
+                                  <span className="ml-2 font-mono text-[#78716c]">
+                                    ({h.changed_by_actor})
+                                  </span>
+                                  {h.notes && (
+                                    <p className="mt-1 font-mono text-[11px] text-[#44403c]">
+                                      {h.notes}
+                                    </p>
+                                  )}
+                                </div>
+                                <span className="shrink-0 font-mono text-[11px] text-[#78716c]">
+                                  {formatDateTime(h.created_at)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
               </div>
             </main>
           )}
@@ -1866,16 +2239,16 @@ export function CitizenWorkspace() {
           {/* ========== NOTIFICATIONS VIEW ========== */}
           {view === "notifications" && (
             <main className="no-scrollbar flex-1 overflow-y-auto">
-              <div className="mx-auto max-w-2xl space-y-5 px-5 py-8 sm:px-6">
+              <div className="mx-auto max-w-2xl space-y-5 px-5 py-7 sm:px-7">
                 <div>
-                  <h1 className="text-2xl font-bold tracking-tight text-slate-900">Updates</h1>
-                  <p className="mt-0.5 text-xs text-slate-500">
+                  <h1 className="text-2xl font-bold tracking-tight text-[#161614]">Updates</h1>
+                  <p className="mt-0.5 font-mono text-xs text-[#78716c]">
                     Notifications for your submitted complaints.
                   </p>
                 </div>
 
                 {notifications.length === 0 ? (
-                  <div className="rounded-2xl border border-dashed border-slate-200 p-10 text-center text-xs text-slate-400">
+                  <div className="rounded-[14px] border border-dashed border-[#d6cfc2] p-10 text-center text-xs text-[#78716c]">
                     No updates yet.
                   </div>
                 ) : (
@@ -1883,21 +2256,21 @@ export function CitizenWorkspace() {
                     {notifications.map((n) => (
                       <div
                         key={n.id}
-                        className={`rounded-2xl border p-4 text-xs transition-colors ${
+                        className={`rounded-[14px] border p-4 text-xs transition-colors ${
                           n.is_read
-                            ? "border-slate-200/80 bg-slate-50/70 text-slate-600"
-                            : "border-blue-200 bg-blue-50/70 text-slate-900"
+                            ? "border-[#e0d9cc] bg-[#faf8f4]/70 text-[#57534e]"
+                            : "border-[#cf6d39]/40 bg-[#cf6d39]/5 text-[#161614]"
                         }`}
                       >
                         <p className="text-sm leading-relaxed">{n.message}</p>
-                        <div className="mt-2 flex items-center justify-between text-[11px] text-slate-500">
+                        <div className="mt-2 flex items-center justify-between font-mono text-[11px] text-[#78716c]">
                           <span>{n.channel}</span>
                           {!n.is_read && (
                             <button
                               suppressHydrationWarning
                               type="button"
                               onClick={() => markReadMut.mutate(n.id)}
-                              className="font-semibold text-blue-700 hover:underline"
+                              className="font-semibold text-[#cf6d39] hover:underline"
                             >
                               Mark read
                             </button>
@@ -1912,52 +2285,114 @@ export function CitizenWorkspace() {
           )}
         </div>
 
-        {/* Docked Right Details Card on Desktop Chat View (Curved Bento Card with Crisp Gap!) */}
+        {/* Right Cream `Details` Panel (Exact SPACE reference card!) */}
         {view === "chat" && detailsOpen && (
-          <aside className="hidden h-full w-[308px] shrink-0 overflow-hidden rounded-[22px] border border-slate-200/80 bg-white shadow-[0_4px_20px_-12px_rgba(15,23,42,0.08)] lg:block xl:w-[332px]">
+          <aside className="hidden h-full w-[304px] shrink-0 overflow-hidden rounded-[16px] bg-[#f3efe8] lg:block xl:w-[328px]">
             {renderDetailsContent(false)}
           </aside>
         )}
       </div>
 
-      {/* Expanded Full-Screen Complaint Details Modal (No Cramped Scrolling!) */}
+      {/* First-Time User Dedicated Language Picker Popup (3 Circles: मराठी, English, हिन्दी) */}
+      {showLangOnboarding && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-[#121210]/85 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-[22px] border border-[#dfd9ce] bg-[#f3efe8] p-7 text-center shadow-2xl">
+            <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-[12px] bg-[#161614] text-[#cf6d39]">
+              <Sparkles className="h-5 w-5" />
+            </div>
+            <h2 className="mt-4 text-xl font-bold tracking-tight text-[#161614]">
+              Choose your language
+            </h2>
+            <p className="mt-1 font-mono text-xs text-[#78716c]">
+              तुमची भाषा निवडा · अपनी भाषा चुनें
+            </p>
+
+            {/* 3 Circular Language Selectors */}
+            <div className="mt-7 flex items-center justify-center gap-4 sm:gap-6">
+              {ONBOARDING_LANGUAGES.map((item) => {
+                const active = selectedOnboardingLang === item.code;
+                return (
+                  <button
+                    suppressHydrationWarning
+                    key={item.code}
+                    type="button"
+                    onClick={() => setSelectedOnboardingLang(item.code)}
+                    className="group flex flex-col items-center gap-2 focus:outline-none"
+                  >
+                    <span
+                      className={`relative flex h-20 w-20 items-center justify-center rounded-full border-2 text-2xl font-bold transition-all sm:h-24 sm:w-24 sm:text-3xl ${
+                        active
+                          ? "border-[#cf6d39] bg-[#cf6d39] text-white shadow-[0_10px_24px_-12px_rgba(207,109,57,0.45)] scale-105"
+                          : "border-[#d6cfc2] bg-[#faf8f4] text-[#161614] hover:border-[#cf6d39]/70"
+                      }`}
+                    >
+                      {item.glyph}
+                      {active && (
+                        <span className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-full border-2 border-[#f3efe8] bg-[#161614] text-white">
+                          <Check className="h-3.5 w-3.5" />
+                        </span>
+                      )}
+                    </span>
+                    <span className="text-sm font-semibold text-[#161614]">
+                      {item.nativeLabel}
+                    </span>
+                    <span className="font-mono text-[10px] text-[#78716c]">
+                      {item.englishLabel}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              suppressHydrationWarning
+              type="button"
+              onClick={handleConfirmOnboardingLang}
+              className="mt-7 flex w-full items-center justify-center gap-2 rounded-[12px] bg-[#161614] py-3 text-sm font-semibold text-white transition-all hover:bg-[#cf6d39]"
+            >
+              Continue <ArrowRight className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Expanded Full-Screen Complaint Details Modal */}
       {detailsExpanded && draft?.draft_id && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-sm sm:p-6"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#121210]/75 p-4 backdrop-blur-sm sm:p-6"
           onClick={() => setDetailsExpanded(false)}
         >
           <div
-            className="flex max-h-[88dvh] w-full max-w-4xl flex-col overflow-hidden rounded-[26px] border border-slate-200/90 bg-white shadow-2xl"
+            className="flex max-h-[88dvh] w-full max-w-4xl flex-col overflow-hidden rounded-[20px] border border-[#d6cfc2] bg-[#f3efe8] shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Expanded Modal Header */}
-            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-100 bg-white px-6 py-4">
+            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[#dfd9ce] px-6 py-4">
               <div className="flex items-center gap-3 min-w-0">
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-blue-50 text-blue-700">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] bg-[#cf6d39]/15 text-[#cf6d39]">
                   <CategoryIcon className="h-5 w-5" />
                 </span>
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="truncate text-lg font-bold tracking-tight text-slate-900">
+                    <h2 className="truncate text-lg font-bold tracking-tight text-[#161614]">
                       {hasRealCategory ? categoryTitle : "Complaint Draft"}
                     </h2>
                     <span
-                      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                      className={`inline-flex items-center gap-1.5 rounded-[6px] px-2.5 py-0.5 font-mono text-[11px] font-semibold ${
                         draftReady
-                          ? "bg-emerald-50 text-emerald-700"
-                          : "bg-blue-50 text-blue-700"
+                          ? "bg-[#22c55e]/15 text-[#15803d]"
+                          : "bg-[#cf6d39]/15 text-[#c2410c]"
                       }`}
                     >
                       <span
                         className={`h-1.5 w-1.5 rounded-full ${
-                          draftReady ? "bg-emerald-500" : "bg-blue-600"
+                          draftReady ? "bg-[#22c55e]" : "bg-[#cf6d39]"
                         }`}
                       />
                       {draftReady ? "Ready to submit" : "Collecting details"}
                     </span>
                   </div>
                   {subcategoryTitle && (
-                    <p className="truncate text-xs text-slate-500">{subcategoryTitle}</p>
+                    <p className="truncate text-xs text-[#57534e]">{subcategoryTitle}</p>
                   )}
                 </div>
               </div>
@@ -1967,7 +2402,7 @@ export function CitizenWorkspace() {
                   suppressHydrationWarning
                   type="button"
                   onClick={() => setIsEditingDraft((p) => !p)}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                  className="inline-flex items-center gap-1.5 rounded-[10px] border border-[#d6cfc2] bg-[#faf8f4] px-3.5 py-1.5 text-xs font-semibold text-[#292524] hover:border-[#cf6d39]"
                 >
                   <Pencil className="h-3.5 w-3.5" />
                   {isEditingDraft ? "Done editing" : "Edit details"}
@@ -1977,25 +2412,23 @@ export function CitizenWorkspace() {
                   type="button"
                   onClick={() => setDetailsExpanded(false)}
                   title="Close full view"
-                  className="flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                  className="flex h-9 w-9 items-center justify-center rounded-[10px] border border-[#d6cfc2] bg-[#faf8f4] text-[#44403c] hover:bg-[#e9e3d8]"
                 >
                   <Minimize2 className="h-4 w-4" />
                 </button>
               </div>
             </div>
 
-            {/* Expanded 2-Column Body */}
             <div className="no-scrollbar flex-1 overflow-y-auto p-6">
               <div className="grid grid-cols-1 gap-6 md:grid-cols-12">
-                {/* Left Column: Structured Info */}
-                <div className="space-y-5 md:col-span-7">
+                <div className="space-y-4 md:col-span-7">
                   {!isEditingDraft ? (
                     <>
-                      <div className="rounded-2xl border border-slate-200/80 bg-[#f8fafc] p-4">
-                        <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                      <div className="rounded-[14px] border border-[#e0d9cc] bg-[#faf8f4] p-4">
+                        <p className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[#78716c]">
                           Description
                         </p>
-                        <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-slate-800">
+                        <p className="mt-2 whitespace-pre-line font-mono text-[13px] leading-relaxed text-[#1c1917]">
                           {hasRealCategory
                             ? confirmedDesc
                             : "Describe your civic issue in the chat to craft the full description."}
@@ -2003,10 +2436,10 @@ export function CitizenWorkspace() {
                       </div>
 
                       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                        <div className="rounded-2xl border border-slate-200/80 bg-white p-3">
-                          <p className="text-[11px] text-slate-400">Location</p>
-                          <p className="mt-1 flex items-start gap-1 text-xs font-semibold text-slate-800">
-                            <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600" />
+                        <div className="rounded-[12px] border border-[#e0d9cc] bg-[#faf8f4] p-3">
+                          <p className="font-mono text-[10px] text-[#78716c]">Location</p>
+                          <p className="mt-1 flex items-start gap-1 text-xs font-semibold text-[#161614]">
+                            <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#cf6d39]" />
                             <span>
                               {confirmedLocality && confirmedTaluka
                                 ? `${confirmedLocality}, ${confirmedTaluka}`
@@ -2014,38 +2447,38 @@ export function CitizenWorkspace() {
                             </span>
                           </p>
                         </div>
-                        <div className="rounded-2xl border border-slate-200/80 bg-white p-3">
-                          <p className="text-[11px] text-slate-400">Urgency</p>
+                        <div className="rounded-[12px] border border-[#e0d9cc] bg-[#faf8f4] p-3">
+                          <p className="font-mono text-[10px] text-[#78716c]">Urgency</p>
                           <div className="mt-1">
                             <PriorityBadge priority={draft.extraction.urgency || "MEDIUM"} />
                           </div>
                         </div>
-                        <div className="rounded-2xl border border-slate-200/80 bg-white p-3">
-                          <p className="text-[11px] text-slate-400">Match</p>
-                          <p className="mt-1 text-sm font-bold text-slate-900">
+                        <div className="rounded-[12px] border border-[#e0d9cc] bg-[#faf8f4] p-3">
+                          <p className="font-mono text-[10px] text-[#78716c]">Match</p>
+                          <p className="mt-1 font-mono text-sm font-bold text-[#161614]">
                             {Math.round((draft.extraction.confidence || 0) * 100)}%
                           </p>
                         </div>
-                        <div className="rounded-2xl border border-slate-200/80 bg-white p-3">
-                          <p className="text-[11px] text-slate-400">Created</p>
-                          <p className="mt-1 text-xs font-semibold text-slate-800">
+                        <div className="rounded-[12px] border border-[#e0d9cc] bg-[#faf8f4] p-3">
+                          <p className="font-mono text-[10px] text-[#78716c]">Created</p>
+                          <p className="mt-1 font-mono text-xs font-semibold text-[#161614]">
                             {createdDateLabel || "Today"}
                           </p>
                         </div>
                       </div>
                     </>
                   ) : (
-                    <div className="space-y-3 rounded-2xl border border-slate-200/80 bg-[#f8fafc] p-4">
+                    <div className="space-y-3 rounded-[14px] border border-[#e0d9cc] bg-[#faf8f4] p-4">
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         <div>
-                          <label className="mb-1 block text-xs font-medium text-slate-600">
+                          <label className="mb-1 block text-xs font-medium text-[#57534e]">
                             Category
                           </label>
                           <select
                             suppressHydrationWarning
                             value={confirmedCatId}
                             onChange={(e) => setConfirmedCatId(e.target.value)}
-                            className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs focus:border-blue-600 focus:outline-none"
+                            className="w-full rounded-[8px] border border-[#d6cfc2] bg-white px-3 py-2 text-xs focus:border-[#cf6d39] focus:outline-none"
                           >
                             {categoriesQ.data?.map((c) => (
                               <option key={c.category_id} value={c.category_id}>
@@ -2055,14 +2488,14 @@ export function CitizenWorkspace() {
                           </select>
                         </div>
                         <div>
-                          <label className="mb-1 block text-xs font-medium text-slate-600">
+                          <label className="mb-1 block text-xs font-medium text-[#57534e]">
                             Taluka
                           </label>
                           <select
                             suppressHydrationWarning
                             value={confirmedTaluka}
                             onChange={(e) => setConfirmedTaluka(e.target.value)}
-                            className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs focus:border-blue-600 focus:outline-none"
+                            className="w-full rounded-[8px] border border-[#d6cfc2] bg-white px-3 py-2 text-xs focus:border-[#cf6d39] focus:outline-none"
                           >
                             <option value="">Select Taluka...</option>
                             {NANDED_TALUKAS.map((tal) => (
@@ -2074,7 +2507,7 @@ export function CitizenWorkspace() {
                         </div>
                       </div>
                       <div>
-                        <label className="mb-1 block text-xs font-medium text-slate-600">
+                        <label className="mb-1 block text-xs font-medium text-[#57534e]">
                           Locality / Landmark
                         </label>
                         <input
@@ -2082,11 +2515,11 @@ export function CitizenWorkspace() {
                           value={confirmedLocality}
                           onChange={(e) => setConfirmedLocality(e.target.value)}
                           placeholder="Area, ward, or landmark"
-                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs focus:border-blue-600 focus:outline-none"
+                          className="w-full rounded-[8px] border border-[#d6cfc2] bg-white px-3 py-2 text-xs focus:border-[#cf6d39] focus:outline-none"
                         />
                       </div>
                       <div>
-                        <label className="mb-1 block text-xs font-medium text-slate-600">
+                        <label className="mb-1 block text-xs font-medium text-[#57534e]">
                           Summary
                         </label>
                         <textarea
@@ -2094,35 +2527,34 @@ export function CitizenWorkspace() {
                           rows={4}
                           value={confirmedDesc}
                           onChange={(e) => setConfirmedDesc(e.target.value)}
-                          className="w-full rounded-xl border border-slate-200 bg-white p-3 text-xs leading-relaxed focus:border-blue-600 focus:outline-none"
+                          className="w-full rounded-[8px] border border-[#d6cfc2] bg-white p-3 font-mono text-xs leading-relaxed focus:border-[#cf6d39] focus:outline-none"
                         />
                       </div>
                     </div>
                   )}
 
-                  {/* Also Detected Separate Complaints */}
                   {draft.extraction.additional_issue_records &&
                     draft.extraction.additional_issue_records.length > 0 && (
-                      <div className="space-y-2.5 rounded-2xl border border-blue-200/80 bg-blue-50/40 p-4">
+                      <div className="space-y-2.5 rounded-[14px] border border-[#cf6d39]/30 bg-[#cf6d39]/5 p-4">
                         <div className="flex items-center justify-between gap-2">
-                          <p className="text-xs font-semibold text-blue-900">
+                          <p className="font-mono text-xs font-semibold text-[#c2410c]">
                             Also Detected ({draft.extraction.additional_issue_records.length})
                           </p>
-                          <span className="rounded-full bg-blue-100 px-2.5 py-0.5 text-[10px] font-semibold text-blue-800">
-                            Auto-split into separate tickets
+                          <span className="rounded-[6px] bg-[#cf6d39]/15 px-2.5 py-0.5 text-[10px] font-semibold text-[#c2410c]">
+                            Auto-split tickets
                           </span>
                         </div>
                         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                           {draft.extraction.additional_issue_records.map((sec, idx) => (
                             <div
                               key={`${sec.category_id}-${idx}`}
-                              className="rounded-xl border border-blue-200/70 bg-white p-3 text-xs"
+                              className="rounded-[10px] border border-[#e0d9cc] bg-[#faf8f4] p-3 text-xs"
                             >
-                              <p className="font-semibold text-slate-900">
+                              <p className="font-semibold text-[#161614]">
                                 {idx + 2}. {sec.category_name}
                                 {sec.subcategory ? ` → ${sec.subcategory}` : ""}
                               </p>
-                              <p className="mt-1 leading-relaxed text-slate-600">
+                              <p className="mt-1 font-mono text-[11px] leading-relaxed text-[#44403c]">
                                 {sec.description}
                               </p>
                             </div>
@@ -2132,10 +2564,9 @@ export function CitizenWorkspace() {
                     )}
                 </div>
 
-                {/* Right Column: Safety, Needed Next, Evidence */}
                 <div className="space-y-4 md:col-span-5">
                   {draft.extraction.safety_advisory && (
-                    <div className="flex items-start gap-2 rounded-2xl border border-rose-200 bg-rose-50 p-3.5 text-xs text-rose-900">
+                    <div className="flex items-start gap-2 rounded-[12px] border border-rose-300 bg-rose-50 p-3.5 text-xs text-rose-900">
                       <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
                       <span>{draft.extraction.safety_advisory}</span>
                     </div>
@@ -2143,17 +2574,17 @@ export function CitizenWorkspace() {
 
                   {draft.extraction.missing_fields &&
                     draft.extraction.missing_fields.length > 0 && (
-                      <div className="rounded-2xl border border-slate-200/80 bg-[#f8fafc] p-4">
-                        <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                      <div className="rounded-[14px] border border-[#e0d9cc] bg-[#faf8f4] p-4">
+                        <p className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[#78716c]">
                           Helpful to add
                         </p>
                         <ul className="mt-2 space-y-1.5">
                           {draft.extraction.missing_fields.map((field) => (
                             <li
                               key={field}
-                              className="flex items-center gap-2 text-xs text-slate-700"
+                              className="flex items-center gap-2 text-xs text-[#292524]"
                             >
-                              <Sparkles className="h-3.5 w-3.5 shrink-0 text-blue-600" />
+                              <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#cf6d39]" />
                               <span>{formatMissingField(field)}</span>
                             </li>
                           ))}
@@ -2161,9 +2592,9 @@ export function CitizenWorkspace() {
                       </div>
                     )}
 
-                  <div className="rounded-2xl border border-slate-200/80 bg-white p-4">
+                  <div className="rounded-[14px] border border-[#e0d9cc] bg-[#faf8f4] p-4">
                     <div className="flex items-center justify-between">
-                      <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                      <p className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[#78716c]">
                         Evidence ({attachments.length})
                       </p>
                       <button
@@ -2171,7 +2602,7 @@ export function CitizenWorkspace() {
                         type="button"
                         disabled={chatLoading}
                         onClick={() => photoInputRef.current?.click()}
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline disabled:opacity-50"
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-[#cf6d39] hover:underline disabled:opacity-50"
                       >
                         <Plus className="h-3.5 w-3.5" /> Add photo
                       </button>
@@ -2181,7 +2612,7 @@ export function CitizenWorkspace() {
                         <AttachmentGallery attachments={attachments} />
                       </div>
                     ) : (
-                      <p className="mt-2 text-xs text-slate-400">
+                      <p className="mt-2 font-mono text-xs text-[#78716c]">
                         No photos attached yet (optional).
                       </p>
                     )}
@@ -2190,9 +2621,8 @@ export function CitizenWorkspace() {
               </div>
             </div>
 
-            {/* Expanded Modal Footer */}
             {!draft.submitted_grievance && (
-              <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-slate-100 bg-slate-50/70 px-6 py-3.5">
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-[#dfd9ce] bg-[#faf8f4] px-6 py-3.5">
                 <button
                   suppressHydrationWarning
                   type="button"
@@ -2203,7 +2633,7 @@ export function CitizenWorkspace() {
                       void handleDiscardDraft(draft.draft_id);
                     }
                   }}
-                  className="rounded-full px-4 py-2 text-xs font-semibold text-slate-500 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
+                  className="rounded-[10px] px-4 py-2 text-xs font-semibold text-[#78716c] hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
                 >
                   Discard draft
                 </button>
@@ -2212,7 +2642,7 @@ export function CitizenWorkspace() {
                     suppressHydrationWarning
                     type="button"
                     onClick={() => setDetailsExpanded(false)}
-                    className="rounded-full border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                    className="rounded-[10px] border border-[#d6cfc2] bg-white px-4 py-2 text-xs font-semibold text-[#292524] hover:bg-[#e9e3d8]"
                   >
                     Back to chat
                   </button>
@@ -2220,14 +2650,11 @@ export function CitizenWorkspace() {
                     suppressHydrationWarning
                     type="button"
                     disabled={chatLoading || !hasRealCategory}
-                    onClick={async () => {
-                      await handleConfirmSubmit();
-                      setDetailsExpanded(false);
-                    }}
-                    className={`inline-flex items-center gap-2 rounded-full px-6 py-2 text-xs font-semibold text-white shadow-sm transition-all disabled:opacity-50 ${
+                    onClick={handleConfirmSubmit}
+                    className={`inline-flex items-center gap-2 rounded-[10px] px-6 py-2 text-xs font-semibold text-white transition-all disabled:opacity-50 ${
                       draftReady
-                        ? "bg-emerald-600 hover:bg-emerald-700"
-                        : "bg-blue-700 hover:bg-blue-800"
+                        ? "bg-[#15803d] hover:bg-[#166534]"
+                        : "bg-[#cf6d39] hover:bg-[#b95c2b]"
                     }`}
                   >
                     {chatLoading ? (
@@ -2239,7 +2666,7 @@ export function CitizenWorkspace() {
                       ? draft.extraction.additional_issue_records &&
                         draft.extraction.additional_issue_records.length > 0
                         ? `Confirm & Submit All (${1 + draft.extraction.additional_issue_records.length})`
-                        : "Confirm & Submit Complaint"
+                        : "Confirm & Submit"
                       : "Submit Draft"}
                   </button>
                 </div>
@@ -2249,15 +2676,15 @@ export function CitizenWorkspace() {
         </div>
       )}
 
-      {/* Mobile-only Details Drawer (Opens ONLY when user clicks Details button) */}
+      {/* Mobile-only Details Drawer */}
       {view === "chat" && mobileDetailsOpen && (
         <div
           className="fixed inset-0 z-50 flex justify-end lg:hidden"
           onClick={() => setMobileDetailsOpen(false)}
         >
-          <div className="fixed inset-0 bg-slate-950/35 backdrop-blur-sm" />
+          <div className="fixed inset-0 bg-[#121210]/60 backdrop-blur-sm" />
           <div
-            className="relative z-10 h-full w-full max-w-[340px] bg-white shadow-2xl"
+            className="relative z-10 h-full w-full max-w-[340px] bg-[#f3efe8] shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             {renderDetailsContent(true)}
@@ -2268,26 +2695,26 @@ export function CitizenWorkspace() {
       {/* Track Ticket Modal */}
       {trackModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#121210]/70 p-4 backdrop-blur-sm"
           onClick={() => setTrackModalOpen(false)}
         >
           <div
-            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl"
+            className="w-full max-w-md rounded-[18px] border border-[#d6cfc2] bg-[#f3efe8] p-6 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-slate-900">Track Complaint Ticket</h3>
+              <h3 className="text-base font-bold text-[#161614]">Track Complaint Ticket</h3>
               <button
                 suppressHydrationWarning
                 type="button"
                 onClick={() => setTrackModalOpen(false)}
-                className="rounded-full p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                className="rounded-[8px] p-1 text-[#78716c] hover:bg-[#e5dfd3] hover:text-[#161614]"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <p className="mt-1 text-xs text-slate-500">
-              Enter your tracking code (e.g. GRV-LIVE-A1B2C3) to check live status.
+            <p className="mt-1 font-mono text-xs text-[#78716c]">
+              Enter your tracking code (e.g. GRV-LIVE-A1B2C3)
             </p>
             <form onSubmit={handleTrackLookup} className="mt-4 flex gap-2">
               <input
@@ -2295,40 +2722,40 @@ export function CitizenWorkspace() {
                 value={trackInput}
                 onChange={(e) => setTrackInput(e.target.value)}
                 placeholder="GRV-LIVE-..."
-                className="flex-1 rounded-full border border-slate-200 bg-slate-50 px-4 py-2 text-sm focus:border-blue-600 focus:bg-white focus:outline-none"
+                className="flex-1 rounded-[10px] border border-[#d6cfc2] bg-[#faf8f4] px-3.5 py-2 font-mono text-sm text-[#161614] focus:border-[#cf6d39] focus:outline-none"
               />
               <button
                 suppressHydrationWarning
                 type="submit"
                 disabled={trackingLoading}
-                className="rounded-full bg-blue-700 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+                className="rounded-[10px] bg-[#cf6d39] px-5 py-2 text-sm font-semibold text-white hover:bg-[#b95c2b] disabled:opacity-50"
               >
                 {trackingLoading ? "..." : "Track"}
               </button>
             </form>
 
             {trackError && (
-              <p className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+              <p className="mt-3 rounded-[10px] border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-900">
                 {trackError}
               </p>
             )}
 
             {trackResult && (
-              <div className="mt-4 rounded-2xl border border-slate-200 bg-slate-50 p-3.5 text-xs space-y-1.5">
+              <div className="mt-4 space-y-1.5 rounded-[12px] border border-[#e0d9cc] bg-[#faf8f4] p-3.5 text-xs">
                 <div className="flex items-center justify-between">
-                  <span className="font-mono font-bold text-slate-900">
+                  <span className="font-mono font-bold text-[#161614]">
                     {trackResult.tracking_code}
                   </span>
                   <StatusBadge status={trackResult.status} />
                 </div>
-                <p className="text-slate-600">
-                  Dept: <strong>{trackResult.department_id}</strong> · Taluka:{" "}
+                <p className="font-mono text-[#44403c]">
+                  Dept: <strong>{trackResult.department_id}</strong> ·{" "}
                   {trackResult.broad_location_taluka} · SLA: {trackResult.sla_days}d
                 </p>
                 <Link
                   href={`/track/${encodeURIComponent(trackResult.tracking_code)}`}
                   onClick={() => setTrackModalOpen(false)}
-                  className="inline-flex items-center gap-1 pt-1 font-semibold text-blue-700 hover:underline"
+                  className="inline-flex items-center gap-1 pt-1 font-semibold text-[#cf6d39] hover:underline"
                 >
                   Open full status timeline <ArrowRight className="h-3 w-3" />
                 </Link>
