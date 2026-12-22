@@ -3,8 +3,8 @@
 @tailwind utilities;
 
 body {
-  background-color: #eef2f7;
-  color: #0f172a;
+  background-color: #f3efe8;
+  color: #161614;
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
 }
 
