@@ -584,7 +584,196 @@ def submit_grievance(
         att.grievance_id = grv.id
 
     follow_up_draft_id: uuid.UUID | None = None
-    if req.create_follow_up_draft and extraction.additional_issue_records:
+    additional_grievances: list[GrievanceSummaryItem] = []
+
+    if req.submit_additional_issues and extraction.additional_issue_records:
+        # Single citizen submit -> create dedicated, independent Grievance tickets for each secondary issue,
+        # strictly sharing the verified primary location (taluka + locality) so admin/officers never see mismatches.
+        for idx, sec in enumerate(extraction.additional_issue_records, start=1):
+            sec_cat = session.get(GrievanceCategory, sec.category_id)
+            if sec_cat is None or not sec_cat.is_active or sec_cat.category_id == cat.category_id:
+                continue
+            sec_tracking_code = f"GRV-LIVE-{str(uuid.uuid4())[:6].upper()}"
+            sec_thread_id = f"thread-{sec_tracking_code}"
+            sec_desc = (sec.description or "").strip() or f"{sec_cat.category} — {sec_cat.subcategory} reported at {locality}, {taluka}."
+            sec_grv = Grievance(
+                tracking_code=sec_tracking_code,
+                idempotency_key=f"{req.idempotency_key}-sec-{idx}",
+                draft_id=draft.id,
+                citizen_id=actor.id,
+                complaint_text=sec_desc,
+                normalized_text_en=sec_desc,
+                detected_language=extraction.detected_language,
+                category_id=sec_cat.category_id,
+                department_id=sec_cat.responsible_department_id,
+                assigned_to_label=sec_cat.default_assignee,
+                broad_location_taluka=taluka,
+                broad_location_locality=locality,
+                submission_date=now.date(),
+                status="Submitted",
+                priority=sec_cat.default_priority if sec_cat.sensitive else extraction.urgency,
+                sla_days=sec_cat.sla_days,
+                due_at=now + timedelta(days=sec_cat.sla_days),
+                sensitive=sec_cat.sensitive,
+                identity_hiding=sec_cat.identity_hiding,
+                ai_confidence=extraction.confidence,
+                ai_summary=sec_desc,
+                sentiment=extraction.sentiment,
+                data_origin="LIVE_DEMO",
+                created_at=now,
+            )
+            session.add(sec_grv)
+            session.flush()
+            session.add(
+                GrievanceStatusHistory(
+                    grievance_id=sec_grv.id,
+                    old_status=None,
+                    new_status="Submitted",
+                    changed_by_actor="CITIZEN",
+                    notes=(
+                        f"Submitted alongside primary grievance {tracking_code} as a separate issue "
+                        f"sharing verified location ({locality}, {taluka})."
+                    ),
+                )
+            )
+            try:
+                encoder = get_shared_encoder(settings)
+                sec_vec = encoder.encode_one(sec_desc)
+                session.add(
+                    GrievanceEmbedding(
+                        grievance_id=sec_grv.id,
+                        embedding=sec_vec,
+                        embedding_model=settings.embedding_model,
+                        content_for_embedding=sec_desc,
+                        broad_location_taluka=taluka,
+                        category_id=sec_cat.category_id,
+                    )
+                )
+                session.flush()
+            except Exception as exc:
+                logger.warning("Skipping secondary issue embedding persistence (%s)", exc)
+
+            sec_ext = IntakeExtraction(
+                intent_scope="NEW_GRIEVANCE",
+                draft_stage="READY_FOR_REVIEW",
+                detected_language=extraction.detected_language,
+                response_style=extraction.response_style,
+                original_text=sec_desc,
+                normalized_text_en=sec_desc,
+                ai_summary=sec_desc,
+                problem_understanding_summary=sec_desc,
+                suggested_category_id=sec_cat.category_id,
+                suggested_category_name=sec_cat.category,
+                suggested_subcategory=sec_cat.subcategory,
+                issue_subtype=sec.issue_subtype,
+                broad_location_district=extraction.broad_location_district,
+                broad_location_taluka=taluka if taluka != "Unspecified" else None,
+                broad_location_locality=locality,
+                citizen_provided_location=f"{locality}, {taluka}" if taluka != "Unspecified" else locality,
+                duration_text=sec.duration_text or extraction.duration_text,
+                urgency=sec_cat.default_priority if sec_cat.sensitive else extraction.urgency,
+                sentiment=extraction.sentiment,
+                confidence=extraction.confidence,
+                missing_fields=[],
+                confirmation_prompt_localized="",
+                assistant_reply_localized="",
+                ready_to_submit=True,
+                used_fallback=extraction.used_fallback,
+            )
+            sec_triage = engine.run_triage(
+                TriageInput(
+                    grievance_id=str(sec_grv.id),
+                    tracking_code=sec_tracking_code,
+                    thread_id=sec_thread_id,
+                    extraction=sec_ext,
+                    confirmed_category_id=sec_cat.category_id,
+                    confirmed_taluka=taluka if taluka != "Unspecified" else None,
+                    confirmed_locality=locality,
+                    submission_timestamp=now,
+                )
+            )
+            sec_dec = sec_triage.policy_decision
+            sec_grv.category_id = sec_dec.assigned_category_id
+            sec_grv.department_id = sec_dec.assigned_department_id
+            sec_grv.assigned_to_label = sec_dec.assigned_assignee
+            sec_grv.sensitive = sec_dec.sensitive
+            sec_grv.identity_hiding = sec_dec.identity_hiding
+            sec_grv.priority = sec_dec.priority
+            sec_grv.sla_days = sec_dec.sla_days
+            sec_grv.due_at = sec_triage.sla_assessment.due_at
+            sec_grv.policy_gate_reason = sec_dec.policy_rule_applied
+            sec_grv.langfuse_trace_id = sec_triage.langfuse_trace_id or draft.langfuse_trace_id
+
+            if sec_triage.status == "AWAITING_HUMAN_REVIEW":
+                sec_grv.ai_auto_closed = False
+                sec_grv.status = "Pending Human Review"
+                session.add(
+                    HumanApproval(
+                        grievance_id=sec_grv.id,
+                        thread_id=sec_thread_id,
+                        reason_code=sec_triage.hitl_reason_code or "HUMAN_REVIEW_REQUIRED",
+                        gate_payload={
+                            "gate_reasons": sec_dec.gate_reasons,
+                            "primary_tracking_code": tracking_code,
+                            "similar_cases_count": len(sec_triage.similar_cases),
+                            "duplicate_candidates": [d.model_dump() for d in sec_triage.duplicate_candidates],
+                        },
+                        status="PENDING",
+                    )
+                )
+                session.add(
+                    GrievanceStatusHistory(
+                        grievance_id=sec_grv.id,
+                        old_status="Submitted",
+                        new_status="Pending Human Review",
+                        changed_by_actor="AI_SYSTEM",
+                        notes=f"Policy Gate paused secondary issue for human review: {', '.join(sec_dec.gate_reasons)}",
+                    )
+                )
+            elif sec_triage.status == "ROUTED_AND_AUTO_RESOLVED":
+                sec_grv.status = "Resolved"
+                sec_grv.resolution_actor = "AI_SYSTEM"
+                sec_grv.ai_auto_closed = True
+                session.add(
+                    GrievanceStatusHistory(
+                        grievance_id=sec_grv.id,
+                        old_status="Submitted",
+                        new_status="Resolved",
+                        changed_by_actor="AI_SYSTEM",
+                        notes=f"Secondary routine issue auto-routed to {sec_dec.assigned_department_id} and resolved by AI_SYSTEM.",
+                    )
+                )
+            else:
+                sec_grv.ai_auto_closed = False
+                sec_grv.status = "In Progress"
+                session.add(
+                    GrievanceStatusHistory(
+                        grievance_id=sec_grv.id,
+                        old_status="Submitted",
+                        new_status="In Progress",
+                        changed_by_actor="AI_SYSTEM",
+                        notes=f"Secondary routine issue auto-routed to {sec_dec.assigned_department_id} with mock work-order.",
+                    )
+                )
+
+            for ev in sec_triage.audit_events:
+                session.add(
+                    AuditLog(
+                        grievance_id=sec_grv.id,
+                        actor=ev.actor,
+                        model_name=ev.model,
+                        confidence=ev.confidence,
+                        action_type=ev.action_type,
+                        policy_rule=ev.policy_rule,
+                        affected_record=ev.affected_record,
+                        reasoning_summary=ev.reasoning,
+                        langfuse_trace_id=ev.langfuse_trace_id,
+                        langfuse_trace_url=ev.langfuse_trace_url,
+                    )
+                )
+            session.flush()
+            additional_grievances.append(_to_summary(sec_grv, actor.full_name))
+    elif req.create_follow_up_draft and extraction.additional_issue_records:
         sec = extraction.additional_issue_records[0]
         sec_cat = session.get(GrievanceCategory, sec.category_id)
         if sec_cat is not None and sec_cat.is_active:
@@ -652,6 +841,7 @@ def submit_grievance(
         duplicate_candidates=triage_out.duplicate_candidates,
         evidence_summary=triage_out.evidence_summary,
         follow_up_draft_id=follow_up_draft_id,
+        additional_grievances=additional_grievances,
         langfuse_trace_url=triage_out.langfuse_trace_url,
     )
 
