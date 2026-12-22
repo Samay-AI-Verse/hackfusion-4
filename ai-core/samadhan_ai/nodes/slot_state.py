@@ -135,7 +135,7 @@ def sanitize_locality(
     if not raw_locality:
         return None
     cleaned = raw_locality.strip(" ,.-")
-    if not cleaned or is_duration_noise(cleaned):
+    if not cleaned or len(cleaned) < 3 or is_duration_noise(cleaned):
         return None
     low = cleaned.lower()
     if low in {"unspecified", "unknown", "not specified", "not provided", "n/a", "na", "none", "null"}:

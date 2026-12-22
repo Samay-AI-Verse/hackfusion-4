@@ -267,50 +267,57 @@ def localized_confirmation(
     missing: list[str],
     issue_label: str | None = None,
     extra_issues: list[str] | None = None,
+    evidence_status: str = "not_checked",
 ) -> str:
     loc = location_label or "aapke area"
     issue_txt = issue_label.strip() if issue_label and issue_label.strip() else None
     extra_list = [e.strip() for e in (extra_issues or []) if e and e.strip()]
+    ask_photo = evidence_status == "not_checked"
     if style == "mr":
         what = f"'{issue_txt}' " if issue_txt else "ही "
         base = f"समजले, {loc} मधील {what}तक्रार नोंदवली आहे."
         if extra_list:
-            base += f" (यासोबतच {', '.join(extra_list)} ही दुसरी समस्याही वेगळ्या मसुद्यासाठी जतन केली आहे.)"
+            base += f" (यासोबतच {', '.join(extra_list)} ही दुसरी समस्याही वेगळ्या तक्रारीसाठी जतन केली आहे.)"
         if missing:
             return base + " कृपया उर्वरित माहिती द्या."
-        return base + " कृपया खालील Grievance Review पॅनेलमध्ये सर्व तपशील तपासा आणि Confirm & Submit बटनावर क्लिक करून तक्रार सबमिट करा (किंवा काही बदलायचे असल्यास येथे सांगा)."
+        photo_hint = " फोटो असल्यास जोडू शकता (ऐच्छिक)." if ask_photo else ""
+        return base + photo_hint + " कृपया खालील Grievance Review पॅनेलमध्ये सर्व तपशील तपासा आणि Confirm & Submit बटनावर क्लिक करून तक्रार सबमिट करा."
     if style == "marathi_roman":
         what = f"'{issue_txt}' " if issue_txt else "hi "
         base = f"Samajle, {loc} madhil {what}takrar nondavli ahe."
         if extra_list:
-            base += f" (Yasobat {', '.join(extra_list)} hi dusri samasya hi veglya draft sathi save keli ahe.)"
+            base += f" (Yasobat {', '.join(extra_list)} hi dusri samasya hi veglya takrari sathi save keli ahe.)"
         if missing:
             return base + " Krupaya urvarit mahiti dya."
-        return base + " Krupaya khali Grievance Review panel madhe sarva details check kara ani Confirm & Submit button daba (kiwa kahi badlayche aslyas ithe sanga)."
+        photo_hint = " Photo aslyas attach karu shakta (optional)." if ask_photo else ""
+        return base + photo_hint + " Krupaya khali Grievance Review panel madhe sarva details check kara ani Confirm & Submit button daba."
     if style == "hi":
         what = f"'{issue_txt}' की " if issue_txt else "यह "
         base = f"समझ गया, {loc} की {what}शिकायत नोट कर ली गई है।"
         if extra_list:
-            base += f" (साथ ही {', '.join(extra_list)} की दूसरी शिकायत भी अलग ड्राफ्ट के लिए सेव कर ली गई है।)"
+            base += f" (साथ ही {', '.join(extra_list)} की दूसरी शिकायत भी अलग टिकट के लिए सेव कर ली गई है।)"
         if missing:
             return base + " कृपया बाकी जानकारी बताएं।"
-        return base + " कृपया नीचे Grievance Review पैनल में सभी विवरण जांचें और Confirm & Submit बटन दबाकर सबमिट करें (या कुछ बदलना हो तो यहां बताएं)।"
+        photo_hint = " यदि आपके पास फोटो है तो जोड़ सकते हैं (वैकल्पिक)।" if ask_photo else ""
+        return base + photo_hint + " कृपया नीचे Grievance Review पैनल में सभी विवरण जांचें और Confirm & Submit बटन दबाकर सबमिट करें।"
     if style == "hinglish":
         what = f"'{issue_txt}' ki " if issue_txt else "ye "
         base = f"Samajh gaya, {loc} ki {what}complaint maine note kar li hai."
         if extra_list:
-            base += f" (Saath hi {', '.join(extra_list)} ki doosri problem bhi alag draft ke liye note kar li hai.)"
+            base += f" (Saath hi {', '.join(extra_list)} ki doosri problem bhi alag ticket ke liye note kar li hai.)"
         if missing:
             return base + " Kripya baaki detail batayein."
-        return base + " Kripya neeche Grievance Review panel mein saari details check karein aur Confirm & Submit button dabayein (ya koi badlav/photo add karni ho toh batayein)."
+        photo_hint = " Agar photo ho toh attach kar sakte hain (optional)." if ask_photo else ""
+        return base + photo_hint + " Kripya neeche Grievance Review panel mein saari details check karein aur Confirm & Submit button dabayein."
     loc_en = location_label or "your area"
     what_en = f"'{issue_txt}' " if issue_txt else "the "
     base = f"Understood, I have noted {what_en}issue at {loc_en}."
     if extra_list:
-        base += f" (Your additional issue — {', '.join(extra_list)} — is also saved for a separate follow-up draft.)"
+        base += f" (Your additional issue — {', '.join(extra_list)} — is also captured for a separate ticket.)"
     if missing:
         return base + " Please share the remaining details."
-    return base + " Please review the details in the Grievance Review panel below and click Confirm & Submit (or let me know if you want to edit anything or add a photo)."
+    photo_hint = " You can attach a photo if you have one (optional)." if ask_photo else ""
+    return base + photo_hint + " Please review the details in the Grievance Review panel below and click Confirm & Submit."
 
 
 def localized_clarify_question(
@@ -322,10 +329,28 @@ def localized_clarify_question(
     ack_prefix: str = "",
     needs_problem_desc: bool = False,
     taluka_hint: str | None = None,
+    primary_label: str | None = None,
+    extra_issues: list[str] | None = None,
 ) -> str:
     need_taluka = any("taluka" in f.lower() for f in missing)
     need_locality = any("locality" in f.lower() for f in missing)
-    prefix = f"{ack_prefix.strip()} " if ack_prefix.strip() else ""
+    extra_list = [e.strip() for e in (extra_issues or []) if e and e.strip()]
+    multi_prefix = ""
+    if extra_list and not ack_prefix.strip():
+        p_txt = (primary_label or "primary issue").strip()
+        e_txt = ", ".join(extra_list)
+        if style == "mr":
+            multi_prefix = f"समजले, तुमच्या दोन्ही समस्या ({p_txt} आणि {e_txt}) लक्षात घेतल्या आहेत."
+        elif style == "marathi_roman":
+            multi_prefix = f"Samajle, tumchya donhi samasya ({p_txt} ani {e_txt}) lakshat ghetlya ahet."
+        elif style == "hi":
+            multi_prefix = f"समझ गया, आपकी दोनों समस्याएँ ({p_txt} और {e_txt}) नोट कर ली गई हैं।"
+        elif style == "hinglish":
+            multi_prefix = f"Samajh gaya, aapki dono problems ({p_txt} aur {e_txt}) note kar li hain."
+        else:
+            multi_prefix = f"Got it — I have noted both issues ({p_txt} and {e_txt})."
+    effective_prefix = ack_prefix.strip() or multi_prefix
+    prefix = f"{effective_prefix} " if effective_prefix else ""
     if style == "mr":
         if needs_problem_desc:
             return prefix + "नेमकी काय समस्या येत आहे (उदा. रस्ता, पाणी, कचरा, वीज किंवा गटार) आणि ती कोणत्या भागात आहे ते सांगाल का?"
@@ -402,16 +427,44 @@ def localized_clarify_question(
 
 
 def format_structured_summary(ext: IntakeExtraction, style: ResponseStyle) -> str:
-    loc = ext.citizen_provided_location or (
-        f"{ext.broad_location_locality}, {ext.broad_location_taluka}"
-        if ext.broad_location_locality and ext.broad_location_taluka and ext.broad_location_taluka != "Unspecified"
-        else ext.broad_location_locality or ext.broad_location_taluka or "Not specified"
-    )
+    if (
+        ext.citizen_provided_location
+        and ext.broad_location_locality
+        and ext.broad_location_locality.lower() in ext.citizen_provided_location.lower()
+    ):
+        loc = ext.citizen_provided_location
+    elif (
+        ext.broad_location_locality
+        and ext.broad_location_taluka
+        and ext.broad_location_taluka != "Unspecified"
+    ):
+        loc = (
+            ext.broad_location_locality
+            if ext.broad_location_taluka.lower() in ext.broad_location_locality.lower()
+            else f"{ext.broad_location_locality}, {ext.broad_location_taluka}"
+        )
+    else:
+        loc = ext.citizen_provided_location or ext.broad_location_locality or ext.broad_location_taluka or "Not specified"
     evidence_label = (
         "Attached"
         if ext.evidence_status == "attached"
         else ("Not provided" if ext.evidence_status == "unavailable" else "Optional (not provided)")
     )
+    extra_summary_lines = ""
+    if ext.additional_issue_records:
+        extra_items = "; ".join(
+            f"{rec.category_name} ({rec.subcategory})" for rec in ext.additional_issue_records
+        )
+        if style == "mr":
+            extra_summary_lines = f"\nइतर नोंदवलेल्या समस्या: {extra_items}"
+        elif style == "marathi_roman":
+            extra_summary_lines = f"\nItar nondavlelya samasya: {extra_items}"
+        elif style == "hi":
+            extra_summary_lines = f"\nअन्य दर्ज समस्याएं: {extra_items}"
+        elif style == "hinglish":
+            extra_summary_lines = f"\nExtra detected issue(s): {extra_items}"
+        else:
+            extra_summary_lines = f"\nAdditional issue(s): {extra_items}"
     issue_detail = (
         _WATER_SUBTYPE_LABELS[ext.issue_subtype][1]
         if ext.issue_subtype and ext.issue_subtype in _WATER_SUBTYPE_LABELS
@@ -433,7 +486,7 @@ def format_structured_summary(ext: IntakeExtraction, style: ResponseStyle) -> st
     if ext.nearby_landmark:
         lines.append(f"Landmark: {ext.nearby_landmark}")
     lines.append(f"Evidence: {evidence_label}")
-    body = "\n".join(lines)
+    body = "\n".join(lines) + extra_summary_lines
 
     if style == "mr":
         return f"तक्रारीचा सारांश:\n{body}\n\nकृपया तपशील तपासा—काही बदल असल्यास सांगा, किंवा पुढे सबमिट करा."
