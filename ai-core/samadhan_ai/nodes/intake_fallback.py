@@ -265,33 +265,52 @@ def localized_confirmation(
     style: ResponseStyle,
     location_label: str | None,
     missing: list[str],
+    issue_label: str | None = None,
+    extra_issues: list[str] | None = None,
 ) -> str:
     loc = location_label or "aapke area"
+    issue_txt = issue_label.strip() if issue_label and issue_label.strip() else None
+    extra_list = [e.strip() for e in (extra_issues or []) if e and e.strip()]
     if style == "mr":
-        base = f"समजले, {loc} मधील ही समस्या नोंदवली आहे."
+        what = f"'{issue_txt}' " if issue_txt else "ही "
+        base = f"समजले, {loc} मधील {what}तक्रार नोंदवली आहे."
+        if extra_list:
+            base += f" (यासोबतच {', '.join(extra_list)} ही दुसरी समस्याही वेगळ्या मसुद्यासाठी जतन केली आहे.)"
         if missing:
             return base + " कृपया उर्वरित माहिती द्या."
-        return base + " आणखी काही माहिती किंवा फोटो जोडायचा असल्यास सांगा, अन्यथा खालील Grievance Review मधून तक्रार सबमिट करा."
+        return base + " कृपया खालील Grievance Review पॅनेलमध्ये सर्व तपशील तपासा आणि Confirm & Submit बटनावर क्लिक करून तक्रार सबमिट करा (किंवा काही बदलायचे असल्यास येथे सांगा)."
     if style == "marathi_roman":
-        base = f"Samajle, {loc} madhil hi samasya nondavli ahe."
+        what = f"'{issue_txt}' " if issue_txt else "hi "
+        base = f"Samajle, {loc} madhil {what}takrar nondavli ahe."
+        if extra_list:
+            base += f" (Yasobat {', '.join(extra_list)} hi dusri samasya hi veglya draft sathi save keli ahe.)"
         if missing:
             return base + " Krupaya urvarit mahiti dya."
-        return base + " Ajun kahi mahiti kiwa photo add karaycha aslyas sanga, nahi tar khali Grievance Review madhun submit kara."
+        return base + " Krupaya khali Grievance Review panel madhe sarva details check kara ani Confirm & Submit button daba (kiwa kahi badlayche aslyas ithe sanga)."
     if style == "hi":
-        base = f"समझ गया, {loc} की यह समस्या नोट कर ली गई है।"
+        what = f"'{issue_txt}' की " if issue_txt else "यह "
+        base = f"समझ गया, {loc} की {what}शिकायत नोट कर ली गई है।"
+        if extra_list:
+            base += f" (साथ ही {', '.join(extra_list)} की दूसरी शिकायत भी अलग ड्राफ्ट के लिए सेव कर ली गई है।)"
         if missing:
             return base + " कृपया बाकी जानकारी बताएं।"
-        return base + " कोई और जानकारी या फोटो जोड़नी हो तो बताएं, वरना नीचे Grievance Review में जांच कर सबमिट करें।"
+        return base + " कृपया नीचे Grievance Review पैनल में सभी विवरण जांचें और Confirm & Submit बटन दबाकर सबमिट करें (या कुछ बदलना हो तो यहां बताएं)।"
     if style == "hinglish":
-        base = f"Samajh gaya, {loc} ki ye samasya maine note kar li hai."
+        what = f"'{issue_txt}' ki " if issue_txt else "ye "
+        base = f"Samajh gaya, {loc} ki {what}complaint maine note kar li hai."
+        if extra_list:
+            base += f" (Saath hi {', '.join(extra_list)} ki doosri problem bhi alag draft ke liye note kar li hai.)"
         if missing:
             return base + " Kripya baaki detail batayein."
-        return base + " Agar kuch aur detail ya photo add karni ho toh batayein, warna neeche Grievance Review mein details check karke submit kar sakte hain."
+        return base + " Kripya neeche Grievance Review panel mein saari details check karein aur Confirm & Submit button dabayein (ya koi badlav/photo add karni ho toh batayein)."
     loc_en = location_label or "your area"
-    base = f"Understood, I have noted the issue at {loc_en}."
+    what_en = f"'{issue_txt}' " if issue_txt else "the "
+    base = f"Understood, I have noted {what_en}issue at {loc_en}."
+    if extra_list:
+        base += f" (Your additional issue — {', '.join(extra_list)} — is also saved for a separate follow-up draft.)"
     if missing:
         return base + " Please share the remaining details."
-    return base + " Feel free to add any extra details or a photo, or review and submit your draft in the Grievance Review panel below."
+    return base + " Please review the details in the Grievance Review panel below and click Confirm & Submit (or let me know if you want to edit anything or add a photo)."
 
 
 def localized_clarify_question(

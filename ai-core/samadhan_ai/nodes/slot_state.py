@@ -121,25 +121,17 @@ def is_duration_noise(val: str | None) -> bool:
     return bool(_DURATION_ONLY_RE.fullmatch(val.strip()))
 
 
-_LOCALITY_FILLER_TOKENS = {
-    "in", "at", "on", "of", "the", "my", "our", "near", "from", "this", "area",
-    "locality", "location", "place", "city", "town", "village", "district",
-    "taluka", "tahsil", "tehsil", "street", "road", "lane", "gali", "galli",
-    "mohalla", "ward", "colony", "unspecified", "unknown", "none", "null", "na",
-    "me", "mein", "hai", "he", "hi", "ho", "ka", "ki", "ke", "se", "see",
-    "hamri", "hamree", "hamari", "hamara", "humara", "meri", "mere", "apni", "apne",
-    "madhe", "madhye", "ahe", "aahe", "majhya", "mazya", "bhi",
-    "में", "है", "से", "का", "की", "के", "जिल्हा", "तालुका", "शहर", "परिसर", "गल्ली", "गली",
-    "मोहल्ला", "इलाका", "एरिया", "क्षेत्र", "भाग", "मध्ये", "आहे",
-}
-
-
 def sanitize_locality(
     raw_locality: str | None,
     taluka: str | None = None,
     valid_talukas: list[str] | None = None,
 ) -> str | None:
-    """Reject duration strings, taluka-only echoes, and generic phrases like 'nanded me he' or 'hamri gali'."""
+    """Structural-only locality check (zero language keyword lists).
+
+    Rejects empty strings, duration-only values, null placeholders, or an exact repeat
+    of a known taluka/city name. Semantic specificity (e.g. 'nanded me he' vs 'Sangvi BK')
+    is determined by the LLM via `is_specific_locality`.
+    """
     if not raw_locality:
         return None
     cleaned = raw_locality.strip(" ,.-")
@@ -148,24 +140,11 @@ def sanitize_locality(
     low = cleaned.lower()
     if low in {"unspecified", "unknown", "not specified", "not provided", "n/a", "na", "none", "null"}:
         return None
-    if re.search(r"\d", cleaned):
-        return cleaned
-
-    taluka_tokens: set[str] = set()
-    if taluka and taluka != "Unspecified":
-        taluka_tokens.update(re.findall(r"[a-z0-9\u0900-\u097f]+", taluka.lower()))
+    if taluka and taluka != "Unspecified" and low == taluka.strip().lower():
+        return None
     for t in valid_talukas or []:
-        taluka_tokens.update(re.findall(r"[a-z0-9\u0900-\u097f]+", t.lower()))
-
-    tokens = re.findall(r"[a-z0-9\u0900-\u097f]+", low)
-    if not tokens:
-        return None
-    meaningful = [
-        tok for tok in tokens
-        if tok not in _LOCALITY_FILLER_TOKENS and tok not in taluka_tokens
-    ]
-    if not meaningful:
-        return None
+        if low == t.strip().lower():
+            return None
     return cleaned
 
 
