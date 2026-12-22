@@ -22,9 +22,11 @@ import {
   Loader2,
   LogOut,
   MapPin,
+  Maximize2,
   Menu,
   MessageSquarePlus,
   Mic,
+  Minimize2,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
@@ -278,6 +280,8 @@ export function CitizenWorkspace() {
   const [detailsOpen, setDetailsOpen] = useState(true);
   // Separate mobile-only drawer toggle — NEVER auto-opens on prompt!
   const [mobileDetailsOpen, setMobileDetailsOpen] = useState(false);
+  // Fullscreen expanded view of the Details / Complaint Review card
+  const [detailsExpanded, setDetailsExpanded] = useState(false);
   const [trackModalOpen, setTrackModalOpen] = useState(false);
 
   // Records filter state
@@ -542,9 +546,33 @@ export function CitizenWorkspace() {
         confirmed_taluka: confirmedTaluka || undefined,
         confirmed_locality: confirmedLocality || undefined,
         confirmed_description: confirmedDesc || undefined,
+        submit_additional_issues: true,
       });
       qc.invalidateQueries({ queryKey: ["my-grievances"] });
-      router.push(`/citizen/grievances/${res.grievance.id}`);
+      const createdExtra = res.additional_grievances || [];
+      const allCreated = [res.grievance, ...createdExtra];
+      const summaryLines = allCreated
+        .map(
+          (g, i) =>
+            `${i + 1}. ${g.tracking_code} — Status: ${g.status} • Dept ${g.department_id} (${g.broad_location_locality}, ${g.broad_location_taluka})`
+        )
+        .join("\n");
+      const receiptHeading =
+        allCreated.length > 1
+          ? `All ${allCreated.length} complaints submitted successfully as separate tickets at the same verified location:`
+          : "Your complaint has been submitted successfully:";
+      setDraft({
+        ...draft,
+        submitted_grievance: res,
+        conversation_history: [
+          ...draft.conversation_history,
+          {
+            role: "assistant",
+            text: `${receiptHeading}\n${summaryLines}`,
+            timestamp: new Date().toISOString(),
+          },
+        ],
+      });
     } catch (err) {
       setChatError(err instanceof Error ? err.message : "Submission failed. Please try again.");
     } finally {
@@ -737,31 +765,48 @@ export function CitizenWorkspace() {
     const confidencePct = ext ? Math.round((ext.confidence || 0) * 100) : 0;
 
     return (
-      <div className="flex h-full flex-col bg-[#fbfcfd]">
-        {/* Header (exact calm Image 3 style) */}
-        <div className="flex h-14 shrink-0 items-center justify-between border-b border-slate-200/80 px-5">
+      <div className="flex h-full flex-col bg-white">
+        {/* Header (clean Image 1 style with Expand + Collapse buttons) */}
+        <div className="flex h-12 shrink-0 items-center justify-between border-b border-slate-100 px-4">
           <h2 className="text-[15px] font-semibold tracking-tight text-slate-900">Details</h2>
-          <button
-            suppressHydrationWarning
-            type="button"
-            onClick={() => (isMobileOverlay ? setMobileDetailsOpen(false) : setDetailsOpen(false))}
-            title="Collapse details"
-            className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
-          >
-            {isMobileOverlay ? (
-              <X className="h-4 w-4" />
-            ) : (
-              <PanelRightClose className="h-4 w-4" />
+          <div className="flex items-center gap-1.5">
+            {draft?.draft_id && (
+              <button
+                suppressHydrationWarning
+                type="button"
+                onClick={() => {
+                  if (isMobileOverlay) setMobileDetailsOpen(false);
+                  setDetailsExpanded(true);
+                }}
+                title="Expand full view"
+                aria-label="Expand details"
+                className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200/80 bg-slate-50 text-slate-500 transition-colors hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700"
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+              </button>
             )}
-          </button>
+            <button
+              suppressHydrationWarning
+              type="button"
+              onClick={() => (isMobileOverlay ? setMobileDetailsOpen(false) : setDetailsOpen(false))}
+              title="Collapse details"
+              className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200/80 bg-slate-50 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
+            >
+              {isMobileOverlay ? (
+                <X className="h-3.5 w-3.5" />
+              ) : (
+                <PanelRightClose className="h-3.5 w-3.5" />
+              )}
+            </button>
+          </div>
         </div>
 
-        {/* Body */}
-        <div className="flex-1 overflow-y-auto divide-y divide-slate-200/70">
+        {/* Body (smooth scrolling, hidden scrollbar) */}
+        <div className="no-scrollbar flex-1 overflow-y-auto divide-y divide-slate-100">
           {chatLoading && !draft ? (
             <DetailsPanelSkeleton />
           ) : !draft?.draft_id ? (
-            <div className="px-5 py-6 space-y-5">
+            <div className="px-4 py-5 space-y-4">
               <div>
                 <p className="text-[11px] font-medium text-slate-400">Complaint</p>
                 <p className="mt-1 flex items-center gap-2 text-sm font-medium text-slate-800">
@@ -798,8 +843,8 @@ export function CitizenWorkspace() {
             </div>
           ) : (
             <>
-              {/* Section 1: Flat Metadata Overview (exact Image 3 rhythm) */}
-              <div className="space-y-4 px-5 py-4">
+              {/* Section 1: Flat Metadata Overview (compact, zero-clutter) */}
+              <div className="space-y-3 px-4 py-3.5">
                 <div>
                   <p className="text-[11px] font-medium text-slate-400">Category</p>
                   <div className="mt-1 flex items-start gap-2 text-sm font-medium text-slate-900">
@@ -953,7 +998,7 @@ export function CitizenWorkspace() {
               {/* Section 2: Safety / Missing Info (human-readable labels!) */}
               {(ext?.safety_advisory ||
                 (ext?.missing_fields && ext.missing_fields.length > 0)) && (
-                <div className="space-y-3 px-5 py-4">
+                <div className="space-y-2.5 px-4 py-3">
                   {ext?.safety_advisory && (
                     <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-900">
                       <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600" />
@@ -980,8 +1025,46 @@ export function CitizenWorkspace() {
                 </div>
               )}
 
+              {/* Section 2b: Additional Detected Independent Complaints (Single Submit -> Separate Backend Tickets) */}
+              {ext?.additional_issue_records && ext.additional_issue_records.length > 0 && (
+                <div className="space-y-2 bg-blue-50/40 px-4 py-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-blue-800">
+                      Also Detected ({ext.additional_issue_records.length})
+                    </p>
+                    <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-medium text-blue-800">
+                      Separate ticket
+                    </span>
+                  </div>
+                  {ext.additional_issue_records.map((sec, idx) => (
+                    <div
+                      key={`${sec.category_id}-${idx}`}
+                      className="rounded-xl border border-blue-200/70 bg-white px-3 py-2.5 text-xs"
+                    >
+                      <p className="font-semibold text-slate-900">
+                        {idx + 2}. {sec.category_name}
+                        {sec.subcategory ? ` → ${sec.subcategory}` : ""}
+                      </p>
+                      <p className="mt-1 leading-relaxed text-slate-600">{sec.description}</p>
+                      <p className="mt-1.5 flex items-center gap-1 text-[11px] text-slate-500">
+                        <MapPin className="h-3 w-3 shrink-0 text-blue-600" />
+                        <span>
+                          Same verified location:{" "}
+                          {confirmedLocality && confirmedTaluka
+                            ? `${confirmedLocality}, ${confirmedTaluka}`
+                            : confirmedTaluka || sec.location || "Pending"}
+                        </span>
+                      </p>
+                    </div>
+                  ))}
+                  <p className="text-[11px] text-slate-500">
+                    Clicking Submit once registers each issue as an independent ticket routed to its own department.
+                  </p>
+                </div>
+              )}
+
               {/* Section 3: Evidence Attachments (exact Image 3 Connections section style!) */}
-              <div className="px-5 py-4">
+              <div className="px-4 py-3">
                 <p className="text-[11px] font-medium text-slate-400">
                   Evidence {attachments.length > 0 ? `(${attachments.length})` : ""}
                 </p>
@@ -1006,7 +1089,42 @@ export function CitizenWorkspace() {
         </div>
 
         {/* Bottom Submit Actions (only when draft has real complaint info) */}
-        {draft?.draft_id && (
+        {draft?.draft_id && draft?.submitted_grievance ? (
+          <div className="shrink-0 space-y-2.5 border-t border-emerald-200 bg-emerald-50/70 px-5 py-3.5">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-800">
+              Submitted Ticket{1 + (draft.submitted_grievance.additional_grievances?.length || 0) > 1 ? "s" : ""} ({1 + (draft.submitted_grievance.additional_grievances?.length || 0)})
+            </p>
+            <div className="space-y-1.5">
+              {[
+                draft.submitted_grievance.grievance,
+                ...(draft.submitted_grievance.additional_grievances || []),
+              ].map((g) => (
+                <button
+                  key={g.id}
+                  type="button"
+                  onClick={() => router.push(`/citizen/grievances/${g.id}`)}
+                  className="flex w-full items-center justify-between rounded-lg border border-emerald-200 bg-white px-3 py-2 text-left text-xs transition hover:border-emerald-400"
+                >
+                  <div>
+                    <span className="font-semibold text-slate-900">{g.tracking_code}</span>
+                    <span className="ml-2 text-[11px] text-slate-500">
+                      {g.status} • Dept {g.department_id}
+                    </span>
+                  </div>
+                  <ExternalLink className="h-3.5 w-3.5 text-emerald-700" />
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => resetChat()}
+              className="flex w-full items-center justify-center gap-1.5 rounded-full border border-slate-200 bg-white py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              File another complaint
+            </button>
+          </div>
+        ) : draft?.draft_id && (
           <div className="shrink-0 space-y-2 border-t border-slate-200/80 bg-white px-5 py-3.5">
             <button
               suppressHydrationWarning
@@ -1022,7 +1140,11 @@ export function CitizenWorkspace() {
               ) : (
                 <CheckCircle2 className="h-3.5 w-3.5" />
               )}
-              {draftReady ? "Confirm & Submit Complaint" : "Submit Draft"}
+              {draftReady
+                ? ext?.additional_issue_records && ext.additional_issue_records.length > 0
+                  ? `Confirm & Submit All (${1 + ext.additional_issue_records.length} Complaints)`
+                  : "Confirm & Submit Complaint"
+                : "Submit Draft"}
             </button>
             <div className="flex items-center justify-between gap-2 text-[11px]">
               {draft.langfuse_trace_url ? (
@@ -1053,13 +1175,13 @@ export function CitizenWorkspace() {
     );
   };
 
-  // Composer bar — docked crisp strip in Chat view, sleek rounded pill in Home view
+  // Composer bar — separate curved card in Chat view (exact Image 1 gap & curve!), sleek pill in Home view
   const renderComposer = (docked: boolean) => (
     <div
       className={
         docked
-          ? "shrink-0 border-t border-slate-200/80 bg-white px-4 py-3 sm:px-5"
-          : "mx-auto w-full max-w-2xl px-4 pb-5 pt-2 sm:px-6"
+          ? "shrink-0 rounded-[20px] border border-slate-200/80 bg-white px-3.5 py-2.5 shadow-[0_4px_20px_-12px_rgba(15,23,42,0.1)]"
+          : "mx-auto w-full max-w-2xl px-4 pb-6 pt-2 sm:px-6"
       }
     >
       {(pendingPhoto || audioBlob || micError) && (
@@ -1181,12 +1303,18 @@ export function CitizenWorkspace() {
     </div>
   );
 
-  // Minimal clean sidebar
+  // Minimal clean sidebar (curved white card floating on mist background)
   const renderSidebarInner = (isMobile = false) => {
     const collapsed = !isMobile && sidebarCollapsed;
 
     return (
-      <div className="flex h-full flex-col border-r border-slate-200/80 bg-[#f8fafc]">
+      <div
+        className={`flex h-full flex-col bg-white ${
+          isMobile
+            ? ""
+            : "rounded-[22px] border border-slate-200/80 shadow-[0_4px_20px_-12px_rgba(15,23,42,0.08)] overflow-hidden"
+        }`}
+      >
         <div
           className={`flex items-center gap-2.5 px-3.5 py-4 ${
             collapsed ? "justify-center" : "justify-between"
@@ -1310,11 +1438,11 @@ export function CitizenWorkspace() {
   };
 
   return (
-    <div className="flex h-dvh w-full overflow-hidden bg-white">
+    <div className="flex h-dvh w-full gap-2.5 overflow-hidden bg-[#eef2f7] p-2 sm:p-2.5 lg:gap-3 lg:p-3">
       {/* Desktop Left Sidebar */}
       <aside
         className={`hidden shrink-0 transition-all duration-200 lg:block ${
-          sidebarCollapsed ? "w-[68px]" : "w-[232px]"
+          sidebarCollapsed ? "w-[68px]" : "w-[228px]"
         }`}
       >
         {renderSidebarInner(false)}
@@ -1333,27 +1461,34 @@ export function CitizenWorkspace() {
         </div>
       )}
 
-      {/* Main Content Split (Center + Docked Right Details on Chat View) */}
-      <div className="relative flex min-w-0 flex-1 overflow-hidden bg-white">
+      {/* Main Content Split (Curved Bento Panes with Crisp Gaps — EXACT Image 1!) */}
+      <div className="relative flex min-w-0 flex-1 gap-2.5 overflow-hidden lg:gap-3">
         {/* Center Column */}
-        <div className="flex min-w-0 flex-1 flex-col bg-white">
+        <div
+          className={`flex min-w-0 flex-1 flex-col ${
+            view === "chat"
+              ? "gap-2.5"
+              : "overflow-hidden rounded-[22px] border border-slate-200/80 bg-white shadow-[0_4px_20px_-12px_rgba(15,23,42,0.08)]"
+          }`}
+        >
           {/* Mobile menu icon on non-chat views */}
           {view !== "chat" && (
             <button
               suppressHydrationWarning
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="fixed left-3 top-3 z-20 flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 shadow-sm lg:hidden"
+              className="fixed left-5 top-5 z-20 flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 shadow-sm lg:hidden"
               aria-label="Open menu"
             >
               <Menu className="h-4 w-4" />
             </button>
           )}
 
-          {/* ========== CHAT VIEW (Exact calm Image 3 architecture) ========== */}
+          {/* ========== CHAT VIEW (Curved Chat Card + Separate Curved Composer Card!) ========== */}
           {view === "chat" && (
             <>
-              <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-slate-200/80 bg-white px-4 sm:px-5">
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[22px] border border-slate-200/80 bg-white shadow-[0_4px_20px_-12px_rgba(15,23,42,0.08)]">
+              <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-slate-100 bg-white px-4 sm:px-5">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <button
                     suppressHydrationWarning
@@ -1381,7 +1516,7 @@ export function CitizenWorkspace() {
                     suppressHydrationWarning
                     type="button"
                     onClick={() => resetChat()}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50/80 px-3 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
                     <span className="hidden sm:inline">New chat</span>
@@ -1393,7 +1528,7 @@ export function CitizenWorkspace() {
                       suppressHydrationWarning
                       type="button"
                       onClick={() => setDetailsOpen(true)}
-                      className="hidden items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 lg:inline-flex"
+                      className="hidden items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50/80 px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 lg:inline-flex"
                     >
                       <PanelRightOpen className="h-3.5 w-3.5" />
                       Details
@@ -1405,10 +1540,10 @@ export function CitizenWorkspace() {
                     suppressHydrationWarning
                     type="button"
                     onClick={() => setMobileDetailsOpen(true)}
-                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium lg:hidden ${
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-xs font-medium lg:hidden ${
                       draftReady
                         ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                        : "border-slate-200 bg-white text-slate-700"
+                        : "border-slate-200 bg-slate-50/80 text-slate-700"
                     }`}
                   >
                     <PanelRightOpen className="h-3.5 w-3.5" />
@@ -1417,7 +1552,7 @@ export function CitizenWorkspace() {
                 </div>
               </header>
 
-              <main className="flex-1 overflow-y-auto bg-white px-4 py-5 sm:px-6">
+              <main className="no-scrollbar flex-1 overflow-y-auto bg-white px-4 py-5 sm:px-6">
                 <div className="mx-auto max-w-2xl space-y-4">
                   {chatError && (
                     <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800">
@@ -1449,12 +1584,12 @@ export function CitizenWorkspace() {
                       )}
 
                       <div
-                        className={`max-w-[84%] space-y-2 rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+                        className={`max-w-[84%] space-y-2 rounded-[18px] px-4 py-3 text-sm leading-relaxed ${
                           m.sender === "citizen"
-                            ? "rounded-tr-sm bg-blue-700 text-white"
+                            ? "rounded-br-[6px] bg-blue-700 text-white shadow-sm"
                             : m.isGuardrail
-                              ? "border border-amber-200 bg-amber-50 text-amber-950"
-                              : "border border-slate-200/80 bg-[#f8fafc] text-slate-800"
+                              ? "rounded-bl-[6px] border border-amber-200 bg-amber-50 text-amber-950"
+                              : "rounded-bl-[6px] border border-slate-200/70 bg-[#f5f7fb] text-slate-800"
                         }`}
                       >
                         <div className="whitespace-pre-line">{m.text}</div>
@@ -1486,6 +1621,7 @@ export function CitizenWorkspace() {
                   <div ref={messagesEndRef} />
                 </div>
               </main>
+              </div>
 
               {renderComposer(true)}
             </>
@@ -1613,7 +1749,7 @@ export function CitizenWorkspace() {
 
           {/* ========== RECORDS VIEW ========== */}
           {view === "records" && (
-            <main className="flex-1 overflow-y-auto">
+            <main className="no-scrollbar flex-1 overflow-y-auto">
               <div className="mx-auto max-w-3xl space-y-5 px-5 py-8 sm:px-6">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
@@ -1729,7 +1865,7 @@ export function CitizenWorkspace() {
 
           {/* ========== NOTIFICATIONS VIEW ========== */}
           {view === "notifications" && (
-            <main className="flex-1 overflow-y-auto">
+            <main className="no-scrollbar flex-1 overflow-y-auto">
               <div className="mx-auto max-w-2xl space-y-5 px-5 py-8 sm:px-6">
                 <div>
                   <h1 className="text-2xl font-bold tracking-tight text-slate-900">Updates</h1>
@@ -1776,13 +1912,342 @@ export function CitizenWorkspace() {
           )}
         </div>
 
-        {/* Docked Right Details Column on Desktop Chat View (Exact Image 3 — NO Blur Overlay!) */}
+        {/* Docked Right Details Card on Desktop Chat View (Curved Bento Card with Crisp Gap!) */}
         {view === "chat" && detailsOpen && (
-          <aside className="hidden h-full w-[310px] shrink-0 border-l border-slate-200/80 lg:block xl:w-[332px]">
+          <aside className="hidden h-full w-[308px] shrink-0 overflow-hidden rounded-[22px] border border-slate-200/80 bg-white shadow-[0_4px_20px_-12px_rgba(15,23,42,0.08)] lg:block xl:w-[332px]">
             {renderDetailsContent(false)}
           </aside>
         )}
       </div>
+
+      {/* Expanded Full-Screen Complaint Details Modal (No Cramped Scrolling!) */}
+      {detailsExpanded && draft?.draft_id && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-sm sm:p-6"
+          onClick={() => setDetailsExpanded(false)}
+        >
+          <div
+            className="flex max-h-[88dvh] w-full max-w-4xl flex-col overflow-hidden rounded-[26px] border border-slate-200/90 bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Expanded Modal Header */}
+            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-100 bg-white px-6 py-4">
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-blue-50 text-blue-700">
+                  <CategoryIcon className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="truncate text-lg font-bold tracking-tight text-slate-900">
+                      {hasRealCategory ? categoryTitle : "Complaint Draft"}
+                    </h2>
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                        draftReady
+                          ? "bg-emerald-50 text-emerald-700"
+                          : "bg-blue-50 text-blue-700"
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          draftReady ? "bg-emerald-500" : "bg-blue-600"
+                        }`}
+                      />
+                      {draftReady ? "Ready to submit" : "Collecting details"}
+                    </span>
+                  </div>
+                  {subcategoryTitle && (
+                    <p className="truncate text-xs text-slate-500">{subcategoryTitle}</p>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  suppressHydrationWarning
+                  type="button"
+                  onClick={() => setIsEditingDraft((p) => !p)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  {isEditingDraft ? "Done editing" : "Edit details"}
+                </button>
+                <button
+                  suppressHydrationWarning
+                  type="button"
+                  onClick={() => setDetailsExpanded(false)}
+                  title="Close full view"
+                  className="flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                >
+                  <Minimize2 className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Expanded 2-Column Body */}
+            <div className="no-scrollbar flex-1 overflow-y-auto p-6">
+              <div className="grid grid-cols-1 gap-6 md:grid-cols-12">
+                {/* Left Column: Structured Info */}
+                <div className="space-y-5 md:col-span-7">
+                  {!isEditingDraft ? (
+                    <>
+                      <div className="rounded-2xl border border-slate-200/80 bg-[#f8fafc] p-4">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                          Description
+                        </p>
+                        <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-slate-800">
+                          {hasRealCategory
+                            ? confirmedDesc
+                            : "Describe your civic issue in the chat to craft the full description."}
+                        </p>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                        <div className="rounded-2xl border border-slate-200/80 bg-white p-3">
+                          <p className="text-[11px] text-slate-400">Location</p>
+                          <p className="mt-1 flex items-start gap-1 text-xs font-semibold text-slate-800">
+                            <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600" />
+                            <span>
+                              {confirmedLocality && confirmedTaluka
+                                ? `${confirmedLocality}, ${confirmedTaluka}`
+                                : confirmedLocality || confirmedTaluka || "Pending"}
+                            </span>
+                          </p>
+                        </div>
+                        <div className="rounded-2xl border border-slate-200/80 bg-white p-3">
+                          <p className="text-[11px] text-slate-400">Urgency</p>
+                          <div className="mt-1">
+                            <PriorityBadge priority={draft.extraction.urgency || "MEDIUM"} />
+                          </div>
+                        </div>
+                        <div className="rounded-2xl border border-slate-200/80 bg-white p-3">
+                          <p className="text-[11px] text-slate-400">Match</p>
+                          <p className="mt-1 text-sm font-bold text-slate-900">
+                            {Math.round((draft.extraction.confidence || 0) * 100)}%
+                          </p>
+                        </div>
+                        <div className="rounded-2xl border border-slate-200/80 bg-white p-3">
+                          <p className="text-[11px] text-slate-400">Created</p>
+                          <p className="mt-1 text-xs font-semibold text-slate-800">
+                            {createdDateLabel || "Today"}
+                          </p>
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="space-y-3 rounded-2xl border border-slate-200/80 bg-[#f8fafc] p-4">
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div>
+                          <label className="mb-1 block text-xs font-medium text-slate-600">
+                            Category
+                          </label>
+                          <select
+                            suppressHydrationWarning
+                            value={confirmedCatId}
+                            onChange={(e) => setConfirmedCatId(e.target.value)}
+                            className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs focus:border-blue-600 focus:outline-none"
+                          >
+                            {categoriesQ.data?.map((c) => (
+                              <option key={c.category_id} value={c.category_id}>
+                                {c.category} — {c.subcategory}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-xs font-medium text-slate-600">
+                            Taluka
+                          </label>
+                          <select
+                            suppressHydrationWarning
+                            value={confirmedTaluka}
+                            onChange={(e) => setConfirmedTaluka(e.target.value)}
+                            className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs focus:border-blue-600 focus:outline-none"
+                          >
+                            <option value="">Select Taluka...</option>
+                            {NANDED_TALUKAS.map((tal) => (
+                              <option key={tal} value={tal}>
+                                {tal}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-xs font-medium text-slate-600">
+                          Locality / Landmark
+                        </label>
+                        <input
+                          suppressHydrationWarning
+                          value={confirmedLocality}
+                          onChange={(e) => setConfirmedLocality(e.target.value)}
+                          placeholder="Area, ward, or landmark"
+                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs focus:border-blue-600 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-xs font-medium text-slate-600">
+                          Summary
+                        </label>
+                        <textarea
+                          suppressHydrationWarning
+                          rows={4}
+                          value={confirmedDesc}
+                          onChange={(e) => setConfirmedDesc(e.target.value)}
+                          className="w-full rounded-xl border border-slate-200 bg-white p-3 text-xs leading-relaxed focus:border-blue-600 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Also Detected Separate Complaints */}
+                  {draft.extraction.additional_issue_records &&
+                    draft.extraction.additional_issue_records.length > 0 && (
+                      <div className="space-y-2.5 rounded-2xl border border-blue-200/80 bg-blue-50/40 p-4">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs font-semibold text-blue-900">
+                            Also Detected ({draft.extraction.additional_issue_records.length})
+                          </p>
+                          <span className="rounded-full bg-blue-100 px-2.5 py-0.5 text-[10px] font-semibold text-blue-800">
+                            Auto-split into separate tickets
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          {draft.extraction.additional_issue_records.map((sec, idx) => (
+                            <div
+                              key={`${sec.category_id}-${idx}`}
+                              className="rounded-xl border border-blue-200/70 bg-white p-3 text-xs"
+                            >
+                              <p className="font-semibold text-slate-900">
+                                {idx + 2}. {sec.category_name}
+                                {sec.subcategory ? ` → ${sec.subcategory}` : ""}
+                              </p>
+                              <p className="mt-1 leading-relaxed text-slate-600">
+                                {sec.description}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                </div>
+
+                {/* Right Column: Safety, Needed Next, Evidence */}
+                <div className="space-y-4 md:col-span-5">
+                  {draft.extraction.safety_advisory && (
+                    <div className="flex items-start gap-2 rounded-2xl border border-rose-200 bg-rose-50 p-3.5 text-xs text-rose-900">
+                      <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                      <span>{draft.extraction.safety_advisory}</span>
+                    </div>
+                  )}
+
+                  {draft.extraction.missing_fields &&
+                    draft.extraction.missing_fields.length > 0 && (
+                      <div className="rounded-2xl border border-slate-200/80 bg-[#f8fafc] p-4">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                          Helpful to add
+                        </p>
+                        <ul className="mt-2 space-y-1.5">
+                          {draft.extraction.missing_fields.map((field) => (
+                            <li
+                              key={field}
+                              className="flex items-center gap-2 text-xs text-slate-700"
+                            >
+                              <Sparkles className="h-3.5 w-3.5 shrink-0 text-blue-600" />
+                              <span>{formatMissingField(field)}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                  <div className="rounded-2xl border border-slate-200/80 bg-white p-4">
+                    <div className="flex items-center justify-between">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                        Evidence ({attachments.length})
+                      </p>
+                      <button
+                        suppressHydrationWarning
+                        type="button"
+                        disabled={chatLoading}
+                        onClick={() => photoInputRef.current?.click()}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline disabled:opacity-50"
+                      >
+                        <Plus className="h-3.5 w-3.5" /> Add photo
+                      </button>
+                    </div>
+                    {attachments.length > 0 ? (
+                      <div className="mt-2.5">
+                        <AttachmentGallery attachments={attachments} />
+                      </div>
+                    ) : (
+                      <p className="mt-2 text-xs text-slate-400">
+                        No photos attached yet (optional).
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Expanded Modal Footer */}
+            {!draft.submitted_grievance && (
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-slate-100 bg-slate-50/70 px-6 py-3.5">
+                <button
+                  suppressHydrationWarning
+                  type="button"
+                  disabled={chatLoading}
+                  onClick={() => {
+                    if (draft.draft_id) {
+                      setDetailsExpanded(false);
+                      void handleDiscardDraft(draft.draft_id);
+                    }
+                  }}
+                  className="rounded-full px-4 py-2 text-xs font-semibold text-slate-500 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
+                >
+                  Discard draft
+                </button>
+                <div className="flex items-center gap-2.5">
+                  <button
+                    suppressHydrationWarning
+                    type="button"
+                    onClick={() => setDetailsExpanded(false)}
+                    className="rounded-full border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                  >
+                    Back to chat
+                  </button>
+                  <button
+                    suppressHydrationWarning
+                    type="button"
+                    disabled={chatLoading || !hasRealCategory}
+                    onClick={async () => {
+                      await handleConfirmSubmit();
+                      setDetailsExpanded(false);
+                    }}
+                    className={`inline-flex items-center gap-2 rounded-full px-6 py-2 text-xs font-semibold text-white shadow-sm transition-all disabled:opacity-50 ${
+                      draftReady
+                        ? "bg-emerald-600 hover:bg-emerald-700"
+                        : "bg-blue-700 hover:bg-blue-800"
+                    }`}
+                  >
+                    {chatLoading ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                    )}
+                    {draftReady
+                      ? draft.extraction.additional_issue_records &&
+                        draft.extraction.additional_issue_records.length > 0
+                        ? `Confirm & Submit All (${1 + draft.extraction.additional_issue_records.length})`
+                        : "Confirm & Submit Complaint"
+                      : "Submit Draft"}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Mobile-only Details Drawer (Opens ONLY when user clicks Details button) */}
       {view === "chat" && mobileDetailsOpen && (
