@@ -124,11 +124,13 @@ export const api = {
     confirmed_locality?: string;
     confirmed_description?: string;
     create_follow_up_draft?: boolean;
+    submit_additional_issues?: boolean;
   }) =>
     apiFetch<{
       grievance: GrievanceSummaryItem;
       triage_status: string;
       follow_up_draft_id?: string | null;
+      additional_grievances?: GrievanceSummaryItem[];
       langfuse_trace_url: string | null;
     }>(
       "/grievances",
