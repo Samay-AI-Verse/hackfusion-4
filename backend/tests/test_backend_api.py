@@ -873,3 +873,82 @@ def test_multi_issue_submit_creates_prepopulated_follow_up_draft(client, monkeyp
     assert active_body["extraction"]["suggested_category_id"] == "C001"
     assert active_body["extraction"]["broad_location_taluka"] == "Degloor"
 
+
+def test_multi_issue_unified_submit_creates_dedicated_linked_grievances(client, monkeypatch) -> None:
+    from samadhan_ai.contracts import ExtractedIssueItem, IntakeDraftOutput, IntakeExtraction
+    from samadhan_ai.nodes.intake_node import IntakeAgent
+
+    def _mock_multi_extract(self, draft_input, categories):
+        return IntakeDraftOutput(
+            extraction=IntakeExtraction(
+                intent_scope="NEW_GRIEVANCE",
+                draft_stage="READY_FOR_REVIEW",
+                detected_language="en",
+                response_style="en",
+                original_text=draft_input.raw_text or "",
+                normalized_text_en="Complete water outage and large pothole at Degloor Main Bazaar.",
+                ai_summary="Water outage at Degloor Main Bazaar.",
+                suggested_category_id="C004",
+                suggested_category_name="Water Supply",
+                suggested_subcategory="Irregular water supply",
+                broad_location_taluka="Degloor",
+                broad_location_locality="Main Bazaar",
+                duration_text="5 days",
+                confidence=0.95,
+                missing_fields=[],
+                additional_issues=["Roads and Infrastructure (Potholes / damaged roads)"],
+                additional_issue_records=[
+                    ExtractedIssueItem(
+                        category_id="C001",
+                        category_name="Roads and Infrastructure",
+                        subcategory="Potholes / damaged roads",
+                        description="Large pothole on the main road",
+                        location="Wrong Other Place",
+                        duration_text="5 days",
+                        missing_fields=[],
+                        ready=True,
+                    )
+                ],
+                confirmation_prompt_localized="Ready to submit.",
+                assistant_reply_localized="Ready to submit.",
+                ready_to_submit=True,
+                used_fallback=False,
+            ),
+            model_used="mock-multi",
+        )
+
+    monkeypatch.setattr(IntakeAgent, "extract_draft", _mock_multi_extract)
+
+    citizen_token = client.post("/api/v1/auth/demo-login", json={"demo_persona": "CITIZEN"}).json()["access_token"]
+    draft_res = client.post(
+        "/api/v1/grievances/intake-draft",
+        data={"text": "Amchya area madhe 5 divas pani nahi yet ani road var motha khadda aahe"},
+        headers=_auth_headers(citizen_token),
+    )
+    assert draft_res.status_code == 200
+    draft_id = draft_res.json()["draft_id"]
+
+    sub_res = client.post(
+        "/api/v1/grievances",
+        json={
+            "draft_id": draft_id,
+            "idempotency_key": "idem-multi-unified-1",
+            "confirmed_taluka": "Degloor",
+            "confirmed_locality": "Main Bazaar",
+            "submit_additional_issues": True,
+        },
+        headers=_auth_headers(citizen_token),
+    )
+    assert sub_res.status_code == 201
+    body = sub_res.json()
+    assert body["grievance"]["category_id"] == "C004"
+    assert len(body["additional_grievances"]) == 1
+    sec = body["additional_grievances"][0]
+    assert sec["category_id"] == "C001"
+    assert sec["tracking_code"] != body["grievance"]["tracking_code"]
+    assert sec["department_id"] != body["grievance"]["department_id"]
+    # Strictly shares verified primary location so admin/officers never see mismatched location
+    assert sec["broad_location_taluka"] == "Degloor"
+    assert sec["broad_location_locality"] == "Main Bazaar"
+    assert body["follow_up_draft_id"] is None
+

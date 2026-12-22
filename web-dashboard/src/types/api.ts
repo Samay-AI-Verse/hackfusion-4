@@ -73,6 +73,18 @@ export interface ChatMessageItem {
   timestamp?: string | null;
 }
 
+export interface ExtractedIssueItem {
+  category_id: string;
+  category_name: string;
+  subcategory: string;
+  issue_subtype?: string | null;
+  description: string;
+  location?: string | null;
+  duration_text?: string | null;
+  missing_fields?: string[];
+  ready?: boolean;
+}
+
 export interface IntakeExtraction {
   intent_scope: IntentScope;
   draft_stage?: DraftStage;
@@ -102,6 +114,7 @@ export interface IntakeExtraction {
   correction_detected?: boolean;
   contradiction_needs_clarification?: boolean;
   additional_issues?: string[];
+  additional_issue_records?: ExtractedIssueItem[];
   safety_advisory?: string | null;
   unmatched_category_flag?: boolean;
   confirmation_prompt_localized: string;
@@ -123,6 +136,7 @@ export interface IntakeDraftResponse {
     grievance: GrievanceSummaryItem;
     triage_status: string;
     follow_up_draft_id?: string | null;
+    additional_grievances?: GrievanceSummaryItem[];
     langfuse_trace_url: string | null;
   } | null;
   langfuse_trace_id: string | null;

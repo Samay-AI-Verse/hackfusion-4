@@ -76,6 +76,7 @@ class CreateGrievanceRequest(BaseModel):
     confirmed_locality: str | None = None
     confirmed_description: str | None = None
     create_follow_up_draft: bool = True
+    submit_additional_issues: bool = False
 
 
 class GrievanceSummaryItem(BaseModel):
@@ -192,6 +193,7 @@ class CreateGrievanceResponse(BaseModel):
     duplicate_candidates: list[DuplicateCandidate] = Field(default_factory=list)
     evidence_summary: str
     follow_up_draft_id: UUID | None = None
+    additional_grievances: list[GrievanceSummaryItem] = Field(default_factory=list)
     langfuse_trace_url: str | None = None
 
 
