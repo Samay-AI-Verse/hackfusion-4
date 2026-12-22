@@ -135,7 +135,7 @@ def sanitize_locality(
     if not raw_locality:
         return None
     cleaned = raw_locality.strip(" ,.-")
-    if not cleaned or is_duration_noise(cleaned):
+    if not cleaned or len(cleaned) < 3 or is_duration_noise(cleaned):
         return None
     low = cleaned.lower()
     if low in {"unspecified", "unknown", "not specified", "not provided", "n/a", "na", "none", "null"}:
@@ -291,7 +291,15 @@ def format_slot_checklist(state: AuthoritativeSlotState) -> str:
 
     locked_notes: list[str] = []
     if state.issue_confirmed:
-        locked_notes.append(f"DO NOT re-ask issue/category ({state.confirmed_category_label}; subtype={state.confirmed_issue_subtype or 'general'}).")
+        if state.confirmed_category_id == "C004" and not state.confirmed_issue_subtype:
+            locked_notes.append(
+                "Water category is PROVISIONAL (C004). If citizen reports dirty/contaminated water switch to C005; "
+                "if clean pipe leak switch to C003; if outage/irregular/low pressure keep C004 and set issue_subtype."
+            )
+        else:
+            locked_notes.append(
+                f"DO NOT re-ask issue/category ({state.confirmed_category_label}; subtype={state.confirmed_issue_subtype or 'general'})."
+            )
     if state.location_confirmed:
         locked_notes.append(f"DO NOT re-ask taluka or locality ({state.confirmed_citizen_location or state.confirmed_locality}, {state.confirmed_taluka}).")
     elif state.confirmed_taluka and state.confirmed_taluka != "Unspecified":
@@ -302,6 +310,9 @@ def format_slot_checklist(state: AuthoritativeSlotState) -> str:
         locked_notes.append(f"DO NOT re-ask affected scope ({state.confirmed_affected_scope or state.confirmed_households}).")
     if state.evidence_status != "not_checked":
         locked_notes.append(f"DO NOT re-ask for photo (evidence_status={state.evidence_status}).")
+    extra_labels = [f"{x.category_name} ({x.subcategory})" for x in state.additional_issue_records]
+    if extra_labels:
+        locked_notes.append(f"DO NOT drop or ignore secondary issue(s): {', '.join(extra_labels)}. Acknowledge them naturally.")
 
     next_focus = state.missing_required_now[0] if state.missing_required_now else "none (draft is ready for citizen review)"
     lines = [
@@ -310,6 +321,7 @@ def format_slot_checklist(state: AuthoritativeSlotState) -> str:
         f"confirmed_category_id: {state.confirmed_category_id or 'null'}",
         f"confirmed_category: {state.confirmed_category_label or 'null'}",
         f"confirmed_issue_subtype: {state.confirmed_issue_subtype or 'null'}",
+        f"confirmed_additional_issues: {extra_labels}",
         f"location_confirmed: {str(state.location_confirmed).lower()}",
         f"confirmed_taluka: {state.confirmed_taluka or 'null'}",
         f"confirmed_locality: {state.confirmed_locality or 'null'}",
@@ -321,7 +333,7 @@ def format_slot_checklist(state: AuthoritativeSlotState) -> str:
         f"evidence_status: {state.evidence_status}",
         f"missing_required_now: {state.missing_required_now}",
         f"next_question_focus: {next_focus}",
-        f"locked_response_style: {state.confirmed_response_style or 'auto'}",
+        f"preferred_response_style: {(state.confirmed_response_style if state.issue_confirmed else 'auto') or 'auto'}",
         f"ready_to_submit: {str(state.ready_to_submit).lower()}",
         f"draft_stage: {state.draft_stage}",
         "locked_slot_rules:",

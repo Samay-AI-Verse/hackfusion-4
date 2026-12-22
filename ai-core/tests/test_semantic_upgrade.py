@@ -527,4 +527,5 @@ def test_ready_reply_blocks_abrupt_thank_you_and_guides_to_review() -> None:
     assert "grievance review" in out.assistant_reply_localized.lower()
     assert "confirm & submit" in out.assistant_reply_localized.lower()
     assert len(out.additional_issue_records) == 1
-    assert "alag draft" in out.assistant_reply_localized.lower()
+    assert "alag ticket" in out.assistant_reply_localized.lower()
+    assert "photo" in out.assistant_reply_localized.lower()
