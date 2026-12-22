@@ -6,8 +6,10 @@ import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
+  ArrowLeft,
   ArrowRight,
   ArrowUp,
+  ArrowUpDown,
   Bell,
   Calendar,
   CheckCircle2,
@@ -51,9 +53,14 @@ import { useAuth } from "@/lib/auth-context";
 import { AttachmentGallery } from "@/components/AttachmentGallery";
 import { PolicyGateBadge, PriorityBadge, StatusBadge } from "@/components/Badges";
 import { NANDED_TALUKAS } from "@/lib/i18n";
-import type { AttachmentItem, IntakeDraftResponse, PublicTrackResponse } from "@/types/api";
+import type {
+  AttachmentItem,
+  GrievanceSummaryItem,
+  IntakeDraftResponse,
+  PublicTrackResponse,
+} from "@/types/api";
 
-type WorkspaceView = "home" | "chat" | "records" | "notifications";
+type WorkspaceView = "home" | "chat" | "records" | "detail" | "notifications";
 type UILangPref = "auto" | "mr" | "hi" | "en";
 
 interface ChatMessage {
@@ -131,6 +138,30 @@ function getInitials(name: string): string {
 
 function formatShortDate(date: Date): string {
   return date.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+}
+
+function formatDateGroupLabel(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "Unknown date";
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const target = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diffDays = Math.round((today - target) / 86_400_000);
+  if (diffDays === 0) return "Today";
+  if (diffDays === 1) return "Yesterday";
+  return formatShortDate(d);
+}
+
+function formatTimeOnly(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
+}
+
+function formatDateTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return `${formatShortDate(d)} · ${formatTimeOnly(iso)}`;
 }
 
 function ComplaintDonut({
@@ -245,10 +276,19 @@ function DetailsPanelSkeleton() {
   );
 }
 
-export function CitizenWorkspace() {
+export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: string } = {}) {
   const { user, loading: authLoading, logout } = useAuth();
   const router = useRouter();
   const qc = useQueryClient();
+
+  // Layout state
+  const [view, setView] = useState<WorkspaceView>(initialGrievanceId ? "detail" : "home");
+  const [selectedGrievanceId, setSelectedGrievanceId] = useState<string | null>(
+    initialGrievanceId || null
+  );
+  const [justSubmittedTickets, setJustSubmittedTickets] = useState<GrievanceSummaryItem[]>([]);
+  const [feedbackComment, setFeedbackComment] = useState("");
+  const [feedbackError, setFeedbackError] = useState<string | null>(null);
 
   // Queries
   const grievancesQ = useQuery({
@@ -266,14 +306,29 @@ export function CitizenWorkspace() {
     queryFn: api.listCategories,
     enabled: Boolean(user),
   });
+  const detailQ = useQuery({
+    queryKey: ["grievance-detail", selectedGrievanceId],
+    queryFn: () => api.getGrievance(selectedGrievanceId || ""),
+    enabled: Boolean(user && selectedGrievanceId && view === "detail"),
+  });
 
   const markReadMut = useMutation({
     mutationFn: (id: string) => api.markNotificationRead(id),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["my-notifications"] }),
   });
 
-  // Layout state
-  const [view, setView] = useState<WorkspaceView>("home");
+  const feedbackMut = useMutation({
+    mutationFn: (outcome: "CONFIRMED" | "DISPUTED") =>
+      api.submitFeedback(selectedGrievanceId || "", { outcome, comment: feedbackComment }),
+    onSuccess: () => {
+      setFeedbackComment("");
+      setFeedbackError(null);
+      qc.invalidateQueries({ queryKey: ["grievance-detail", selectedGrievanceId] });
+      qc.invalidateQueries({ queryKey: ["my-grievances"] });
+    },
+    onError: (err) => setFeedbackError(err instanceof Error ? err.message : "Action failed"),
+  });
+
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   // Desktop docked Details panel stays calmly open (NO popup blur!)
@@ -284,9 +339,10 @@ export function CitizenWorkspace() {
   const [detailsExpanded, setDetailsExpanded] = useState(false);
   const [trackModalOpen, setTrackModalOpen] = useState(false);
 
-  // Records filter state
+  // Records filter & sort state
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
+  const [sortOrder, setSortOrder] = useState<"newest" | "oldest">("newest");
 
   // Track modal state
   const [trackInput, setTrackInput] = useState("");
@@ -477,7 +533,13 @@ export function CitizenWorkspace() {
 
       if (res.submitted_grievance) {
         qc.invalidateQueries({ queryKey: ["my-grievances"] });
-        router.push(`/citizen/grievances/${res.submitted_grievance.grievance.id}`);
+        qc.invalidateQueries({ queryKey: ["my-notifications"] });
+        setJustSubmittedTickets([
+          res.submitted_grievance.grievance,
+          ...(res.submitted_grievance.additional_grievances || []),
+        ]);
+        setSelectedGrievanceId(res.submitted_grievance.grievance.id);
+        setView("detail");
         return;
       }
 
@@ -549,30 +611,16 @@ export function CitizenWorkspace() {
         submit_additional_issues: true,
       });
       qc.invalidateQueries({ queryKey: ["my-grievances"] });
+      qc.invalidateQueries({ queryKey: ["my-notifications"] });
       const createdExtra = res.additional_grievances || [];
       const allCreated = [res.grievance, ...createdExtra];
-      const summaryLines = allCreated
-        .map(
-          (g, i) =>
-            `${i + 1}. ${g.tracking_code} — Status: ${g.status} • Dept ${g.department_id} (${g.broad_location_locality}, ${g.broad_location_taluka})`
-        )
-        .join("\n");
-      const receiptHeading =
-        allCreated.length > 1
-          ? `All ${allCreated.length} complaints submitted successfully as separate tickets at the same verified location:`
-          : "Your complaint has been submitted successfully:";
-      setDraft({
-        ...draft,
-        submitted_grievance: res,
-        conversation_history: [
-          ...draft.conversation_history,
-          {
-            role: "assistant",
-            text: `${receiptHeading}\n${summaryLines}`,
-            timestamp: new Date().toISOString(),
-          },
-        ],
-      });
+      setJustSubmittedTickets(allCreated);
+      setDetailsExpanded(false);
+      resetChat();
+      setSelectedGrievanceId(res.grievance.id);
+      setFeedbackComment("");
+      setFeedbackError(null);
+      setView("detail");
     } catch (err) {
       setChatError(err instanceof Error ? err.message : "Submission failed. Please try again.");
     } finally {
@@ -612,7 +660,7 @@ export function CitizenWorkspace() {
 
   const filteredGrievances = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return grievances.filter((g) => {
+    const list = grievances.filter((g) => {
       if (statusFilter !== "ALL" && g.status !== statusFilter) return false;
       if (!q) return true;
       return (
@@ -622,7 +670,34 @@ export function CitizenWorkspace() {
         g.department_id.toLowerCase().includes(q)
       );
     });
-  }, [grievances, searchQuery, statusFilter]);
+    return [...list].sort((a, b) => {
+      const ta = new Date(a.created_at).getTime() || 0;
+      const tb = new Date(b.created_at).getTime() || 0;
+      return sortOrder === "newest" ? tb - ta : ta - tb;
+    });
+  }, [grievances, searchQuery, statusFilter, sortOrder]);
+
+  const groupedGrievances = useMemo(() => {
+    const groups: { label: string; items: GrievanceSummaryItem[] }[] = [];
+    for (const g of filteredGrievances) {
+      const label = formatDateGroupLabel(g.created_at);
+      const last = groups[groups.length - 1];
+      if (last && last.label === label) {
+        last.items.push(g);
+      } else {
+        groups.push({ label, items: [g] });
+      }
+    }
+    return groups;
+  }, [filteredGrievances]);
+
+  const openComplaintDetail = (id: string, fromSubmitted?: GrievanceSummaryItem[]) => {
+    setSelectedGrievanceId(id);
+    setJustSubmittedTickets(fromSubmitted || []);
+    setFeedbackComment("");
+    setFeedbackError(null);
+    setView("detail");
+  };
 
   // Auth guards
   if (authLoading) {
@@ -728,9 +803,10 @@ export function CitizenWorkspace() {
       id: "records",
       label: "My Complaints",
       icon: FileText,
-      active: view === "records",
+      active: view === "records" || view === "detail",
       badge: grievances.length || undefined,
       onClick: () => {
+        setJustSubmittedTickets([]);
         setView("records");
         setMobileMenuOpen(false);
       },
@@ -1102,7 +1178,7 @@ export function CitizenWorkspace() {
                 <button
                   key={g.id}
                   type="button"
-                  onClick={() => router.push(`/citizen/grievances/${g.id}`)}
+                  onClick={() => openComplaintDetail(g.id)}
                   className="flex w-full items-center justify-between rounded-lg border border-emerald-200 bg-white px-3 py-2 text-left text-xs transition hover:border-emerald-400"
                 >
                   <div>
@@ -1799,6 +1875,15 @@ export function CitizenWorkspace() {
                       {st === "ALL" ? "All" : st === "Pending Human Review" ? "In Review" : st}
                     </button>
                   ))}
+                  <button
+                    suppressHydrationWarning
+                    type="button"
+                    onClick={() => setSortOrder((p) => (p === "newest" ? "oldest" : "newest"))}
+                    className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-medium text-slate-700 transition-colors hover:border-blue-300 hover:text-blue-700"
+                  >
+                    <ArrowUpDown className="h-3 w-3" />
+                    {sortOrder === "newest" ? "Newest" : "Oldest"}
+                  </button>
                 </div>
 
                 {grievancesQ.isLoading && (
@@ -1825,40 +1910,322 @@ export function CitizenWorkspace() {
                   </div>
                 )}
 
-                <div className="space-y-2.5">
-                  {filteredGrievances.map((g) => (
-                    <Link
-                      key={g.id}
-                      href={`/citizen/grievances/${g.id}`}
-                      className="block rounded-2xl border border-slate-200/80 bg-white p-4 transition-all hover:border-blue-300 hover:shadow-sm"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono text-xs font-bold text-slate-900">
-                            {g.tracking_code}
-                          </span>
-                          <PriorityBadge priority={g.priority} />
-                          <PolicyGateBadge
-                            sensitive={g.sensitive}
-                            identityHiding={g.identity_hiding}
-                          />
-                        </div>
-                        <StatusBadge status={g.status} />
-                      </div>
-                      <p className="mt-2 text-sm text-slate-800">
-                        {g.ai_summary || "Grievance record"}
-                      </p>
-                      <div className="mt-2 flex flex-wrap items-center gap-4 text-[11px] text-slate-400">
-                        <span>Dept: {g.department_id}</span>
-                        <span>Taluka: {g.broad_location_taluka}</span>
-                        <span className="inline-flex items-center gap-1">
-                          <Clock className="h-3 w-3" />
-                          Due: {new Date(g.due_at).toLocaleDateString()}
+                <div className="space-y-5">
+                  {groupedGrievances.map((group) => (
+                    <section key={group.label} className="space-y-2.5">
+                      <div className="flex items-center gap-2 px-1">
+                        <h2 className="text-xs font-semibold text-slate-500">{group.label}</h2>
+                        <span className="h-px flex-1 bg-slate-100" />
+                        <span className="text-[11px] font-medium text-slate-400">
+                          {group.items.length}
                         </span>
                       </div>
-                    </Link>
+                      <div className="space-y-2.5">
+                        {group.items.map((g) => (
+                          <button
+                            suppressHydrationWarning
+                            key={g.id}
+                            type="button"
+                            onClick={() => openComplaintDetail(g.id)}
+                            className="block w-full rounded-2xl border border-slate-200/80 bg-white p-4 text-left transition-all hover:border-blue-300 hover:shadow-sm"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-mono text-xs font-bold text-slate-900">
+                                  {g.tracking_code}
+                                </span>
+                                <PriorityBadge priority={g.priority} />
+                                <PolicyGateBadge
+                                  sensitive={g.sensitive}
+                                  identityHiding={g.identity_hiding}
+                                />
+                              </div>
+                              <StatusBadge status={g.status} />
+                            </div>
+                            <p className="mt-2 text-sm text-slate-800">
+                              {g.ai_summary || "Grievance record"}
+                            </p>
+                            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                              <div className="flex flex-wrap items-center gap-3">
+                                <span>Dept: {g.department_id}</span>
+                                <span>{g.broad_location_taluka}</span>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-3">
+                                <span className="inline-flex items-center gap-1 text-slate-500">
+                                  <Calendar className="h-3 w-3" />
+                                  {formatDateTime(g.created_at)}
+                                </span>
+                                <span className="inline-flex items-center gap-1">
+                                  <Clock className="h-3 w-3" />
+                                  Due: {formatShortDate(new Date(g.due_at))}
+                                </span>
+                              </div>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </section>
                   ))}
                 </div>
+              </div>
+            </main>
+          )}
+
+          {/* ========== INLINE COMPLAINT DETAIL VIEW (Persistent Sidebar — NO Old AppShell Header!) ========== */}
+          {view === "detail" && (
+            <main className="no-scrollbar flex-1 overflow-y-auto">
+              <div className="mx-auto max-w-4xl space-y-5 px-5 py-6 sm:px-7">
+                {/* Compact Back Row */}
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <button
+                    suppressHydrationWarning
+                    type="button"
+                    onClick={() => {
+                      setJustSubmittedTickets([]);
+                      setView("records");
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    My Complaints
+                  </button>
+
+                  <button
+                    suppressHydrationWarning
+                    type="button"
+                    onClick={() => {
+                      resetChat();
+                      setJustSubmittedTickets([]);
+                      setView("chat");
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-blue-700 px-4 py-1.5 text-xs font-semibold text-white hover:bg-blue-800"
+                  >
+                    <MessageSquarePlus className="h-3.5 w-3.5" />
+                    New Complaint
+                  </button>
+                </div>
+
+                {/* Freshly Submitted Confirmation Banner (with multi-ticket switcher if 2+ tickets!) */}
+                {justSubmittedTickets.length > 0 && (
+                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50/80 px-4 py-3.5">
+                    <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-emerald-900">
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                      {justSubmittedTickets.length > 1
+                        ? `All ${justSubmittedTickets.length} complaints submitted successfully as separate tickets!`
+                        : "Complaint submitted successfully!"}
+                    </div>
+                    {justSubmittedTickets.length > 1 && (
+                      <div className="mt-2.5 flex flex-wrap gap-2">
+                        {justSubmittedTickets.map((t, idx) => {
+                          const active = t.id === selectedGrievanceId;
+                          return (
+                            <button
+                              suppressHydrationWarning
+                              key={t.id}
+                              type="button"
+                              onClick={() => setSelectedGrievanceId(t.id)}
+                              className={`rounded-full px-3 py-1 text-xs font-semibold transition-all ${
+                                active
+                                  ? "bg-emerald-700 text-white shadow-sm"
+                                  : "border border-emerald-200 bg-white text-emerald-800 hover:bg-emerald-100"
+                              }`}
+                            >
+                              {idx + 1}. {t.tracking_code} · Dept {t.department_id}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {detailQ.isLoading && (
+                  <div className="space-y-4">
+                    <div className="h-44 animate-pulse rounded-2xl border border-slate-200/70 bg-slate-50" />
+                    <div className="h-32 animate-pulse rounded-2xl border border-slate-200/70 bg-slate-50" />
+                  </div>
+                )}
+
+                {detailQ.error && (
+                  <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-800">
+                    {detailQ.error.message}
+                  </div>
+                )}
+
+                {detailQ.data && (
+                  (() => {
+                    const d = detailQ.data;
+                    const sortedHistory = [...d.status_history].sort(
+                      (a, b) =>
+                        new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+                    );
+                    return (
+                      <div className="space-y-5">
+                        {/* Primary Complaint Card */}
+                        <div className="rounded-2xl border border-slate-200/80 bg-[#fbfcfd] p-5 sm:p-6">
+                          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200/70 pb-4">
+                            <div>
+                              <h1 className="font-mono text-xl font-bold tracking-tight text-slate-900">
+                                {d.grievance.tracking_code}
+                              </h1>
+                              <p className="mt-1 flex flex-wrap items-center gap-3 text-xs text-slate-500">
+                                <span className="inline-flex items-center gap-1">
+                                  <Calendar className="h-3.5 w-3.5 text-slate-400" />
+                                  Submitted: {formatDateTime(d.submission_date || d.grievance.created_at)}
+                                </span>
+                                <span className="inline-flex items-center gap-1">
+                                  <Clock className="h-3.5 w-3.5 text-slate-400" />
+                                  SLA Due: {formatShortDate(new Date(d.grievance.due_at))}
+                                </span>
+                              </p>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <PriorityBadge priority={d.grievance.priority} />
+                              <PolicyGateBadge
+                                sensitive={d.grievance.sensitive}
+                                identityHiding={d.grievance.identity_hiding}
+                              />
+                              <StatusBadge status={d.grievance.status} />
+                            </div>
+                          </div>
+
+                          {/* Clean Metadata Strip */}
+                          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                            <div className="rounded-xl border border-slate-200/70 bg-white p-3">
+                              <p className="text-[11px] text-slate-400">Department</p>
+                              <p className="mt-0.5 text-xs font-semibold text-slate-900">
+                                {d.grievance.department_id}
+                              </p>
+                            </div>
+                            <div className="rounded-xl border border-slate-200/70 bg-white p-3">
+                              <p className="text-[11px] text-slate-400">Category</p>
+                              <p className="mt-0.5 text-xs font-semibold text-slate-900">
+                                {d.grievance.category_id}
+                              </p>
+                            </div>
+                            <div className="rounded-xl border border-slate-200/70 bg-white p-3">
+                              <p className="text-[11px] text-slate-400">Location</p>
+                              <p className="mt-0.5 text-xs font-semibold text-slate-900">
+                                {d.grievance.broad_location_locality
+                                  ? `${d.grievance.broad_location_locality}, ${d.grievance.broad_location_taluka}`
+                                  : d.grievance.broad_location_taluka}
+                              </p>
+                            </div>
+                            <div className="rounded-xl border border-slate-200/70 bg-white p-3">
+                              <p className="text-[11px] text-slate-400">Language</p>
+                              <p className="mt-0.5 text-xs font-semibold uppercase text-slate-900">
+                                {d.detected_language || "en"}
+                              </p>
+                            </div>
+                          </div>
+
+                          {/* Description */}
+                          <div className="mt-5 space-y-3">
+                            <div>
+                              <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                                Complaint Description
+                              </h2>
+                              <p className="mt-1.5 whitespace-pre-line text-sm leading-relaxed text-slate-800">
+                                {d.complaint_text}
+                              </p>
+                            </div>
+
+                            {d.grievance.policy_gate_reason && (
+                              <div className="rounded-xl border border-slate-200/70 bg-white px-3.5 py-2.5 text-xs text-slate-600">
+                                <strong className="text-slate-800">Policy Routing:</strong>{" "}
+                                {d.grievance.policy_gate_reason}
+                              </div>
+                            )}
+
+                            {d.attachments && d.attachments.length > 0 && (
+                              <AttachmentGallery attachments={d.attachments} />
+                            )}
+
+                            {d.resolution_text && (
+                              <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+                                <strong className="block text-xs uppercase tracking-wide text-emerald-700">
+                                  Officer Resolution
+                                </strong>
+                                <span className="mt-1 block">{d.resolution_text}</span>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Citizen Verification Feedback */}
+                          {d.grievance.status === "Resolved" && (
+                            <div className="mt-5 rounded-2xl border border-slate-200 bg-white p-4">
+                              <h3 className="text-sm font-semibold text-slate-900">
+                                Verify Resolution
+                              </h3>
+                              <p className="mt-0.5 text-xs text-slate-500">
+                                Confirm if your issue is fixed, or dispute to automatically reopen.
+                              </p>
+                              {feedbackError && (
+                                <p className="mt-2 text-xs text-rose-700">{feedbackError}</p>
+                              )}
+                              <textarea
+                                suppressHydrationWarning
+                                rows={2}
+                                value={feedbackComment}
+                                onChange={(e) => setFeedbackComment(e.target.value)}
+                                placeholder="Optional feedback comment..."
+                                className="mt-2.5 w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs focus:border-blue-600 focus:bg-white focus:outline-none"
+                              />
+                              <div className="mt-3 flex flex-wrap gap-2.5">
+                                <button
+                                  suppressHydrationWarning
+                                  type="button"
+                                  disabled={feedbackMut.isPending}
+                                  onClick={() => feedbackMut.mutate("CONFIRMED")}
+                                  className="rounded-full bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                                >
+                                  Confirm Resolved (Close)
+                                </button>
+                                <button
+                                  suppressHydrationWarning
+                                  type="button"
+                                  disabled={feedbackMut.isPending}
+                                  onClick={() => feedbackMut.mutate("DISPUTED")}
+                                  className="rounded-full bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                                >
+                                  Dispute &amp; Reopen
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Status Timeline Card */}
+                        <div className="rounded-2xl border border-slate-200/80 bg-white p-5 sm:p-6">
+                          <h2 className="text-sm font-semibold text-slate-900">Status History</h2>
+                          <div className="mt-4 space-y-3">
+                            {sortedHistory.map((h) => (
+                              <div
+                                key={h.id}
+                                className="flex flex-wrap items-start justify-between gap-2 rounded-xl border border-slate-200/70 bg-[#f8fafc] px-3.5 py-2.5 text-xs"
+                              >
+                                <div className="min-w-0">
+                                  <span className="font-semibold text-slate-900">
+                                    {h.old_status
+                                      ? `${h.old_status} → ${h.new_status}`
+                                      : h.new_status}
+                                  </span>
+                                  <span className="ml-2 text-slate-400">
+                                    ({h.changed_by_actor})
+                                  </span>
+                                  {h.notes && <p className="mt-1 text-slate-600">{h.notes}</p>}
+                                </div>
+                                <span className="shrink-0 text-[11px] text-slate-400">
+                                  {formatDateTime(h.created_at)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()
+                )}
               </div>
             </main>
           )}
