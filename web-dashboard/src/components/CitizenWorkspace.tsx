@@ -381,6 +381,8 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
   const [confirmedCatId, setConfirmedCatId] = useState("");
   const [confirmedTaluka, setConfirmedTaluka] = useState("");
   const [confirmedLocality, setConfirmedLocality] = useState("");
+  const [confirmedDuration, setConfirmedDuration] = useState("");
+  const [confirmedAffectedScope, setConfirmedAffectedScope] = useState("");
   const [confirmedDesc, setConfirmedDesc] = useState("");
 
   const [chatLoading, setChatLoading] = useState(false);
@@ -433,6 +435,8 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
         : ""
     );
     setConfirmedLocality(res.extraction.broad_location_locality || "");
+    setConfirmedDuration(res.extraction.duration_text || "");
+    setConfirmedAffectedScope(res.extraction.affected_scope || "");
     setConfirmedDesc(getCraftedDescription(res.extraction));
     if (res.attachments && res.attachments.length > 0) {
       setAttachments(res.attachments);
@@ -586,6 +590,8 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
         setConfirmedCatId("");
         setConfirmedTaluka("");
         setConfirmedLocality("");
+        setConfirmedDuration("");
+        setConfirmedAffectedScope("");
         setConfirmedDesc("");
         setLastUpdatedLabel("Draft cancelled");
       } else if (!isOffTopic && !isTrack && res.draft_id) {
@@ -635,13 +641,20 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
         typeof crypto !== "undefined" && crypto.randomUUID
           ? `web-${crypto.randomUUID()}`
           : `web-${Date.now()}`;
+      const descParts = [confirmedDesc.trim()];
+      if (confirmedDuration.trim() && !confirmedDesc.toLowerCase().includes(confirmedDuration.trim().toLowerCase())) {
+        descParts.push(`Duration: ${confirmedDuration.trim()}`);
+      }
+      if (confirmedAffectedScope.trim() && !confirmedDesc.toLowerCase().includes(confirmedAffectedScope.trim().toLowerCase())) {
+        descParts.push(`Affected: ${confirmedAffectedScope.trim()}`);
+      }
       const res = await api.submitGrievance({
         draft_id: draft.draft_id,
         idempotency_key: idempotencyKey,
         confirmed_category_id: confirmedCatId || undefined,
         confirmed_taluka: confirmedTaluka || undefined,
         confirmed_locality: confirmedLocality || undefined,
-        confirmed_description: confirmedDesc || undefined,
+        confirmed_description: descParts.filter(Boolean).join(" | ") || undefined,
         submit_additional_issues: true,
       });
       qc.invalidateQueries({ queryKey: ["my-grievances"] });
@@ -1034,6 +1047,30 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
                           className="w-full rounded-[8px] border border-[#d6cfc2] bg-[#faf8f4] px-2.5 py-1.5 text-xs text-[#161614] focus:border-[#cf6d39] focus:outline-none"
                         />
                       </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="mb-1 block text-[11px] text-[#57534e]">Duration</label>
+                          <input
+                            suppressHydrationWarning
+                            value={confirmedDuration}
+                            onChange={(e) => setConfirmedDuration(e.target.value)}
+                            placeholder="e.g. 5 days"
+                            className="w-full rounded-[8px] border border-[#d6cfc2] bg-[#faf8f4] px-2.5 py-1.5 text-xs text-[#161614] focus:border-[#cf6d39] focus:outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[11px] text-[#57534e]">
+                            Affected scope
+                          </label>
+                          <input
+                            suppressHydrationWarning
+                            value={confirmedAffectedScope}
+                            onChange={(e) => setConfirmedAffectedScope(e.target.value)}
+                            placeholder="e.g. 20 families"
+                            className="w-full rounded-[8px] border border-[#d6cfc2] bg-[#faf8f4] px-2.5 py-1.5 text-xs text-[#161614] focus:border-[#cf6d39] focus:outline-none"
+                          />
+                        </div>
+                      </div>
                       <div>
                         <label className="mb-1 block text-[11px] text-[#57534e]">Summary</label>
                         <textarea
@@ -1072,11 +1109,6 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
                       />
                       {draftReady ? "Ready to submit" : "Collecting details"}
                     </span>
-                    {hasRealCategory && (
-                      <span className="font-mono text-[11px] font-medium text-[#78716c]">
-                        {confidencePct}% match
-                      </span>
-                    )}
                   </div>
                 </div>
 
@@ -1175,10 +1207,12 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
                 <p className="font-mono text-[11px] text-[#78716c]">
                   Evidence {attachments.length > 0 ? `(${attachments.length})` : ""}
                 </p>
-                {attachments.length > 0 && (
+                {attachments.length > 0 ? (
                   <div className="mt-2">
                     <AttachmentGallery attachments={attachments} />
                   </div>
+                ) : (
+                  <p className="mt-1.5 text-xs text-[#78716c]">No evidence attached</p>
                 )}
                 <button
                   suppressHydrationWarning
@@ -1188,7 +1222,7 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
                   className="mt-2.5 inline-flex items-center gap-1.5 text-xs font-semibold text-[#cf6d39] hover:text-[#b95c2b] disabled:opacity-50"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  Add photo evidence
+                  Add photo
                 </button>
               </div>
             </>
@@ -1330,6 +1364,17 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
           <span className="inline-flex items-center gap-1.5 rounded-[8px] border border-[#e0d9cc] bg-[#faf8f4] px-2.5 py-1 font-mono text-[11px] font-medium text-[#57534e]">
             AUTO · MR / HI / EN
           </span>
+          {draftReady && attachments.length === 0 && !pendingPhoto && (
+            <button
+              suppressHydrationWarning
+              type="button"
+              onClick={() => photoInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 rounded-[8px] border border-[#cf6d39]/40 bg-[#cf6d39]/10 px-2.5 py-1 text-[11px] font-semibold text-[#c2410c] transition hover:bg-[#cf6d39]/20"
+            >
+              <ImagePlus className="h-3 w-3" />
+              Upload photo evidence (optional)
+            </button>
+          )}
         </div>
       )}
 
@@ -1689,6 +1734,95 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
                     ))}
 
                     {chatLoading && <ChatMessageSkeleton />}
+
+                    {!chatLoading && draftReady && draft?.draft_id && (
+                      <div className="rounded-[14px] border border-[#e0d9cc] bg-[#faf8f4] p-4 shadow-sm">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e8e1d5] pb-2.5">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#161614]">
+                            <CheckCircle2 className="h-4 w-4 text-[#22c55e]" />
+                            Complaint Draft Ready for Review
+                          </span>
+                          <span className="rounded-full bg-[#22c55e]/15 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-800">
+                            {draft.extraction.additional_issue_records && draft.extraction.additional_issue_records.length > 0
+                              ? `${1 + draft.extraction.additional_issue_records.length} tickets`
+                              : "1 ticket"}
+                          </span>
+                        </div>
+                        <dl className="mt-3 grid grid-cols-1 gap-x-4 gap-y-2 text-xs sm:grid-cols-2">
+                          <div>
+                            <dt className="font-mono text-[10px] uppercase text-[#78716c]">Category</dt>
+                            <dd className="font-medium text-[#161614]">{categoryTitle}</dd>
+                          </div>
+                          <div>
+                            <dt className="font-mono text-[10px] uppercase text-[#78716c]">Issue</dt>
+                            <dd className="font-medium text-[#161614]">{subcategoryTitle || "General"}</dd>
+                          </div>
+                          <div>
+                            <dt className="font-mono text-[10px] uppercase text-[#78716c]">Location</dt>
+                            <dd className="font-medium text-[#161614]">
+                              {confirmedLocality && confirmedTaluka
+                                ? `${confirmedLocality}, ${confirmedTaluka}`
+                                : confirmedLocality || confirmedTaluka || "Not specified"}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="font-mono text-[10px] uppercase text-[#78716c]">Duration</dt>
+                            <dd className="font-medium text-[#161614]">
+                              {confirmedDuration || "Not specified"}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="font-mono text-[10px] uppercase text-[#78716c]">Affected Scope</dt>
+                            <dd className="font-medium text-[#161614]">
+                              {confirmedAffectedScope || "Not specified"}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="font-mono text-[10px] uppercase text-[#78716c]">Evidence</dt>
+                            <dd className="font-medium text-[#161614]">
+                              {attachments.length > 0
+                                ? `${attachments.length} photo(s) attached`
+                                : "No evidence attached"}
+                            </dd>
+                          </div>
+                        </dl>
+                        {draft.extraction.additional_issue_records && draft.extraction.additional_issue_records.length > 0 && (
+                          <div className="mt-3 rounded-[10px] border border-[#e0d9cc] bg-white px-3 py-2 text-xs">
+                            <p className="font-mono text-[10px] font-semibold uppercase text-[#cf6d39]">
+                              Also Included (Separate Ticket)
+                            </p>
+                            {draft.extraction.additional_issue_records.map((sec, idx) => (
+                              <p key={`${sec.category_id}-${idx}`} className="mt-0.5 text-[#292524]">
+                                • {sec.category_name} — {sec.subcategory}
+                              </p>
+                            ))}
+                          </div>
+                        )}
+                        <div className="mt-3 flex flex-wrap items-center gap-2 pt-1">
+                          <button
+                            suppressHydrationWarning
+                            type="button"
+                            onClick={() => photoInputRef.current?.click()}
+                            className="inline-flex items-center gap-1.5 rounded-full border border-[#d6cfc2] bg-white px-3 py-1.5 text-xs font-medium text-[#292524] hover:border-[#cf6d39]"
+                          >
+                            <ImagePlus className="h-3.5 w-3.5 text-[#cf6d39]" />
+                            {attachments.length > 0 ? "Add another photo" : "Upload photo"}
+                          </button>
+                          <button
+                            suppressHydrationWarning
+                            type="button"
+                            onClick={() => {
+                              setDetailsOpen(true);
+                              setIsEditingDraft(true);
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-full border border-[#d6cfc2] bg-white px-3 py-1.5 text-xs font-medium text-[#292524] hover:border-[#cf6d39]"
+                          >
+                            <Pencil className="h-3.5 w-3.5 text-[#cf6d39]" />
+                            Edit details
+                          </button>
+                        </div>
+                      </div>
+                    )}
 
                     <div ref={messagesEndRef} />
                   </div>

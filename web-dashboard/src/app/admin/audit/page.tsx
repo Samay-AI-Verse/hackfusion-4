@@ -4,54 +4,59 @@ import React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ExternalLink } from "lucide-react";
 import { api } from "@/lib/api";
-import { AppShell } from "@/components/AppShell";
+import { AdminShell } from "@/components/AdminShell";
 
 export default function AdminAuditPage() {
   const logsQ = useQuery({ queryKey: ["audit-logs"], queryFn: api.listAuditLogs });
 
   return (
-    <AppShell requiredRoles={["ADMIN"]}>
-      <h1 className="text-xl font-bold text-slate-900">AI_SYSTEM & Human Audit Trail</h1>
-      <p className="mt-1 text-sm text-slate-600">
-        Every AI action is logged with actor, model, confidence, policy rule, reasoning, and PII-redacted Langfuse trace.
-      </p>
-
-      <div className="mt-6 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div className="overflow-x-auto">
-          <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-            <thead className="bg-slate-50 uppercase text-slate-600">
+    <AdminShell
+      requiredRoles={["ADMIN"]}
+      title="AI_SYSTEM & Human Audit Trail"
+      subtitle="Every AI decision logged with model, confidence, policy rule, reasoning, and PII-redacted Langfuse trace"
+    >
+      <div className="overflow-hidden rounded-[16px] border border-[#e0d9cc] bg-[#faf8f4]">
+        <div className="no-scrollbar overflow-x-auto">
+          <table className="min-w-full divide-y divide-[#e6dfd4] text-left text-xs">
+            <thead className="bg-[#f3efe8] font-mono text-[10px] uppercase text-[#78716c]">
               <tr>
                 <th className="px-4 py-3">Timestamp</th>
                 <th className="px-4 py-3">Actor</th>
                 <th className="px-4 py-3">Record</th>
-                <th className="px-4 py-3">Action & Policy Rule</th>
+                <th className="px-4 py-3">Action &amp; Policy Rule</th>
                 <th className="px-4 py-3">Model / Conf</th>
                 <th className="px-4 py-3">Trace</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-[#ece6dc]">
               {logsQ.data?.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
+                  <td colSpan={6} className="px-4 py-8 text-center text-[#78716c]">
                     No audit records yet.
                   </td>
                 </tr>
               )}
               {logsQ.data?.map((a) => (
-                <tr key={a.id}>
-                  <td className="whitespace-nowrap px-4 py-3 text-slate-500">
-                    {new Date(a.created_at).toLocaleString()}
+                <tr key={a.id} className="hover:bg-[#f3efe8]/60">
+                  <td className="whitespace-nowrap px-4 py-3 font-mono text-[11px] text-[#78716c]">
+                    {new Date(a.created_at).toLocaleString("en-IN")}
                   </td>
-                  <td className="whitespace-nowrap px-4 py-3 font-semibold text-slate-900">{a.actor}</td>
-                  <td className="whitespace-nowrap px-4 py-3 font-mono font-bold text-slate-800">
+                  <td className="whitespace-nowrap px-4 py-3 font-mono font-semibold text-[#161614]">
+                    {a.actor}
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3 font-mono font-bold text-[#161614]">
                     {a.affected_record}
                   </td>
                   <td className="max-w-md px-4 py-3">
-                    <div className="font-semibold text-slate-800">{a.action_type}</div>
-                    <div className="text-slate-600">{a.reasoning_summary}</div>
-                    {a.policy_rule && <div className="mt-0.5 text-[11px] text-slate-500">{a.policy_rule}</div>}
+                    <div className="font-mono font-semibold text-[#161614]">{a.action_type}</div>
+                    <div className="text-[#44403c]">{a.reasoning_summary}</div>
+                    {a.policy_rule && (
+                      <div className="mt-0.5 font-mono text-[10px] text-[#78716c]">
+                        {a.policy_rule}
+                      </div>
+                    )}
                   </td>
-                  <td className="whitespace-nowrap px-4 py-3 text-slate-600">
+                  <td className="whitespace-nowrap px-4 py-3 font-mono text-[#44403c]">
                     {a.model_name || "—"}
                     {a.confidence !== null ? ` (${(a.confidence * 100).toFixed(0)}%)` : ""}
                   </td>
@@ -61,12 +66,12 @@ export default function AdminAuditPage() {
                         href={a.langfuse_trace_url}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex items-center gap-1 font-medium text-blue-900 hover:underline"
+                        className="inline-flex items-center gap-1 font-mono font-semibold text-[#cf6d39] hover:underline"
                       >
                         Langfuse <ExternalLink className="h-3 w-3" />
                       </a>
                     ) : (
-                      <span className="text-slate-400">—</span>
+                      <span className="text-[#a8a29e]">—</span>
                     )}
                   </td>
                 </tr>
@@ -75,6 +80,6 @@ export default function AdminAuditPage() {
           </table>
         </div>
       </div>
-    </AppShell>
+    </AdminShell>
   );
 }
