@@ -4,9 +4,18 @@ Unified REST contract consumed identically by `samadhan-setu/web-dashboard/` and
 
 ## Authentication & Catalog
 - `POST /api/v1/auth/register` — Register citizen account (email + bcrypt password + preferred language `en|hi|mr`).
+- `GET /api/v1/auth/departments` — Public department ID/name options used by official registration.
+- `POST /api/v1/auth/register-official` — Register a `DEPARTMENT` or `OFFICER` account (name, 10-digit mobile, email, password, department); creates a locked `PENDING` account.
 - `POST /api/v1/auth/login` — Standard email/password login returning JWT + `UserProfile`.
+- `GET /api/v1/auth/google/start`, `GET /api/v1/auth/google/callback` — Start Google OAuth/OpenID Connect and verify Google's callback; configure `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and the exact `GOOGLE_REDIRECT_URI` in the backend environment.
+- `POST /api/v1/auth/google/complete-registration` — Complete a first-time, Google-verified citizen registration with profile details and password.
+- `POST /api/v1/auth/refresh`, `POST /api/v1/auth/logout` — Rotate or revoke a refresh session created by Google sign-in/registration.
+- `GET /api/v1/auth/department-requests`, `PATCH /api/v1/auth/department-requests/{account_id}` — Admin-only department access approval/rejection.
+- `GET /api/v1/auth/officer-requests`, `PATCH /api/v1/auth/officer-requests/{account_id}` — Approved department manager reviews officers for their own department only.
 - `POST /api/v1/auth/demo-login` — **Disabled by default (`403 Forbidden`)** unless `ENABLE_DEMO_AUTH=true` and `APP_ENV in {development, demo}`.
 - `GET /api/v1/auth/me` — Current authenticated user profile.
+- Non-approved accounts cannot log in or use existing tokens; account status and role are reloaded from the database on each authenticated request.
+- Google sign-in is citizen-only. Never expose the Google client secret to the browser; an OAuth API key is not required.
 - `GET /api/v1/categories` / `PATCH /api/v1/categories/{category_id}` (`ADMIN` only; enforces `NOT (sensitive AND auto_resolution_allowed)`).
 - `GET /api/v1/departments` — Department directory with mock webhooks (`is_real_contact=false`).
 
@@ -15,7 +24,7 @@ Unified REST contract consumed identically by `samadhan-setu/web-dashboard/` and
 - `POST /api/v1/grievances` — Phase B: Idempotent submission (`idempotency_key`), stores `pgvector` embedding, executes LangGraph triage (`PolicyGate` -> routine auto-route OR `interrupt()` HITL pause), logs `AI_SYSTEM` audit entry.
 - `GET /api/v1/grievances/my` — Citizen's grievances.
 - `GET /api/v1/grievances/track/{tracking_code}` — Public redacted timeline (`identity_hiding` hides identity & taluka).
-- `GET /api/v1/grievances`, `GET /api/v1/grievances/{id}` — RBAC-scoped queue and detail (masks PII when `identity_hiding=true`).
+- `GET /api/v1/grievances`, `GET /api/v1/grievances/{id}` — RBAC-scoped queue and detail; Department accounts see only their department, and PII is masked when `identity_hiding=true`.
 - `GET /api/v1/grievances/history/search` — Semantic/keyword precedent search.
 - `PATCH /api/v1/grievances/{id}/assign`, `PATCH /api/v1/grievances/{id}/status` — Officer assignment & resolution evidence submission.
 - `POST /api/v1/grievances/{id}/feedback` — Citizen `CONFIRMED` (closes) or `DISPUTED` (automatically reopens ticket).

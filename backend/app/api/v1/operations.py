@@ -195,6 +195,15 @@ def my_notifications(
         stmt = stmt.where(
             (Notification.user_id == actor.id) | (Notification.recipient_role == "OFFICER")
         )
+    elif actor.role == "DEPARTMENT":
+        stmt = (
+            stmt.join(Grievance, Notification.grievance_id == Grievance.id)
+            .where(
+                Notification.user_id.is_(None),
+                Notification.recipient_role.in_({"OFFICER", "DEPARTMENT"}),
+                Grievance.department_id == actor.department_id,
+            )
+        )
     rows = db.scalars(stmt.order_by(desc(Notification.created_at)).limit(50)).all()
     return [
         NotificationItem(
@@ -220,6 +229,18 @@ def mark_notification_read(
     notif = db.get(Notification, notification_id)
     if notif is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Notification not found.")
+    if actor.role == "DEPARTMENT":
+        grv = db.get(Grievance, notif.grievance_id)
+        if (
+            notif.user_id is not None
+            or notif.recipient_role not in {"OFFICER", "DEPARTMENT"}
+            or grv is None
+            or grv.department_id != actor.department_id
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Cannot modify a notification outside your department.",
+            )
     if notif.user_id and notif.user_id != actor.id and actor.role != "ADMIN":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cannot modify another user's notification.")
     notif.is_read = True

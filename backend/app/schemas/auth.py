@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
@@ -16,6 +17,66 @@ class RegisterRequest(BaseModel):
     password: str = Field(min_length=8, max_length=128)
     full_name: str = Field(min_length=2, max_length=160)
     preferred_language: Literal["en", "hi", "mr"] = "en"
+
+    @field_validator("full_name")
+    @classmethod
+    def _clean_full_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if len(cleaned) < 2:
+            raise ValueError("Please enter your full name.")
+        return cleaned
+
+
+def _normalize_indian_mobile(value: str) -> str:
+    digits = re.sub(r"\D", "", value or "")
+    if len(digits) == 12 and digits.startswith("91"):
+        digits = digits[2:]
+    if not re.match(r"^[6-9]\d{9}$", digits):
+        raise ValueError("Please enter a valid 10-digit Indian mobile number.")
+    return digits
+
+
+class OfficialRegisterRequest(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=8, max_length=128)
+    full_name: str = Field(min_length=2, max_length=160)
+    phone_number: str
+    role: Literal["DEPARTMENT", "OFFICER"]
+    department_id: str = Field(min_length=1, max_length=16)
+
+    @field_validator("phone_number")
+    @classmethod
+    def _clean_phone(cls, value: str) -> str:
+        return _normalize_indian_mobile(value)
+
+    @field_validator("full_name")
+    @classmethod
+    def _clean_full_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if len(cleaned) < 2:
+            raise ValueError("Please enter your full name.")
+        return cleaned
+
+
+class AccessDecisionRequest(BaseModel):
+    decision: Literal["APPROVE", "REJECT"]
+
+
+class DepartmentOption(BaseModel):
+    department_id: str
+    department_name: str
+
+
+class OfficialAccountItem(BaseModel):
+    id: UUID
+    email: str
+    full_name: str
+    phone_number: str | None
+    role: Literal["DEPARTMENT", "OFFICER"]
+    department_id: str
+    department_name: str
+    account_status: Literal["PENDING", "APPROVED", "REJECTED"]
+    created_at: datetime
 
 
 class LoginRequest(BaseModel):
@@ -39,12 +100,81 @@ class UserProfile(BaseModel):
     id: UUID
     email: str
     full_name: str
-    role: Literal["CITIZEN", "OFFICER", "ADMIN"]
+    role: Literal["CITIZEN", "DEPARTMENT", "OFFICER", "ADMIN"]
     department_id: str | None = None
     preferred_language: str
+    account_status: Literal["PENDING", "APPROVED", "REJECTED"] = "APPROVED"
+    gender: str | None = None
+
+
+class OfficialRegistrationResponse(BaseModel):
+    message: str
+    user: UserProfile
 
 
 class TokenResponse(BaseModel):
     access_token: str
+    refresh_token: str | None = None
     token_type: str = "bearer"
     user: UserProfile
+    pending_approval: bool = False
+    message: str | None = None
+
+
+class GoogleAuthStartResponse(BaseModel):
+    authorization_url: str
+
+
+class GoogleCompleteRegistrationRequest(BaseModel):
+    pending_registration_token: str = Field(min_length=16, max_length=256)
+    full_name: str = Field(min_length=2, max_length=160)
+    role: Literal["CITIZEN", "DEPARTMENT", "OFFICER"] = "CITIZEN"
+    department_id: str | None = Field(default=None, max_length=16)
+    gender: Literal["Male", "Female", "Other", "Prefer not to say"] | None = None
+    phone_number: str
+    preferred_language: Literal["en", "hi", "mr"] = "en"
+    password: str = Field(min_length=8, max_length=128)
+    confirm_password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("phone_number")
+    @classmethod
+    def _clean_phone(cls, value: str) -> str:
+        return _normalize_indian_mobile(value)
+
+    @field_validator("full_name")
+    @classmethod
+    def _clean_full_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if len(cleaned) < 2:
+            raise ValueError("Please enter your full name.")
+        return cleaned
+
+    @field_validator("confirm_password")
+    @classmethod
+    def _passwords_match(cls, value: str, info):
+        pw = info.data.get("password")
+        if pw is not None and value != pw:
+            raise ValueError("Passwords do not match.")
+        return value
+
+
+class SwitchToCitizenRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=180)
+    password: str = Field(min_length=1, max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def _clean_email(cls, value: str) -> str:
+        cleaned = value.strip().lower()
+        if not _BASIC_EMAIL_RE.match(cleaned):
+            raise ValueError("Please enter a valid email address.")
+        return cleaned
+
+
+class OfficialUpgradeRequest(BaseModel):
+    role: Literal["DEPARTMENT", "OFFICER"]
+    department_id: str = Field(min_length=1, max_length=16)
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str = Field(min_length=16, max_length=512)

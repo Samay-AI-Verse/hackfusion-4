@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import HTTPException, status
-from sqlalchemy import desc, select
+from sqlalchemy import desc, func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import BackendSettings
@@ -74,6 +74,7 @@ def _to_summary(grv: Grievance, citizen_name: str | None = None) -> GrievanceSum
         category_id=grv.category_id,
         department_id=grv.department_id,
         assigned_to_label=grv.assigned_to_label,
+        assigned_officer_id=grv.assigned_officer_id,
         broad_location_taluka=grv.broad_location_taluka,
         broad_location_locality="Protected Locality" if grv.identity_hiding else grv.broad_location_locality,
         status=grv.status,
@@ -106,6 +107,13 @@ def _assert_can_view_grievance(grv: Grievance, actor: AuthenticatedUser) -> None
                 detail="Cannot access grievance assigned to another department.",
             )
         return
+    if actor.role == "DEPARTMENT":
+        if actor.department_id != grv.department_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Cannot access grievance assigned to another department.",
+            )
+        return
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Unauthorized role.")
 
 
@@ -115,6 +123,45 @@ def _assert_officer_can_act(grv: Grievance, actor: AuthenticatedUser) -> None:
     if actor.role == "OFFICER" and actor.department_id in {grv.department_id, "D020"}:
         return
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Department officer authorization required.")
+
+
+def _assign_department_officer(session: Session, grv: Grievance) -> None:
+    if grv.assigned_officer_id is not None:
+        current = session.get(User, grv.assigned_officer_id)
+        if (
+            current is not None
+            and current.role == "OFFICER"
+            and current.account_status == "APPROVED"
+            and current.department_id == grv.department_id
+        ):
+            grv.assigned_to_label = current.full_name
+            return
+
+    active_counts = (
+        select(
+            Grievance.assigned_officer_id.label("officer_id"),
+            func.count(Grievance.id).label("active_count"),
+        )
+        .where(
+            Grievance.assigned_officer_id.is_not(None),
+            Grievance.status.notin_({"Resolved", "Closed"}),
+        )
+        .group_by(Grievance.assigned_officer_id)
+        .subquery()
+    )
+    officer = session.scalar(
+        select(User)
+        .outerjoin(active_counts, User.id == active_counts.c.officer_id)
+        .where(
+            User.role == "OFFICER",
+            User.account_status == "APPROVED",
+            User.department_id == grv.department_id,
+        )
+        .order_by(func.coalesce(active_counts.c.active_count, 0), User.created_at, User.id)
+        .limit(1)
+    )
+    grv.assigned_officer_id = officer.id if officer else None
+    grv.assigned_to_label = officer.full_name if officer else f"{grv.department_id} - Duty Officer"
 
 
 def _attachment_to_item(att: GrievanceAttachment) -> AttachmentItem:
@@ -509,6 +556,7 @@ def submit_grievance(
     grv.due_at = triage_out.sla_assessment.due_at
     grv.policy_gate_reason = dec.policy_rule_applied
     grv.langfuse_trace_id = triage_out.langfuse_trace_id or draft.langfuse_trace_id
+    _assign_department_officer(session, grv)
 
     if triage_out.status == "AWAITING_HUMAN_REVIEW":
         grv.ai_auto_closed = False
@@ -703,6 +751,7 @@ def submit_grievance(
             sec_grv.due_at = sec_triage.sla_assessment.due_at
             sec_grv.policy_gate_reason = sec_dec.policy_rule_applied
             sec_grv.langfuse_trace_id = sec_triage.langfuse_trace_id or draft.langfuse_trace_id
+            _assign_department_officer(session, sec_grv)
 
             if sec_triage.status == "AWAITING_HUMAN_REVIEW":
                 sec_grv.ai_auto_closed = False
@@ -886,6 +935,7 @@ def decide_human_approval(
     grv.category_id = resumed.policy_decision.assigned_category_id
     grv.department_id = resumed.policy_decision.assigned_department_id
     grv.assigned_to_label = resumed.policy_decision.assigned_assignee
+    _assign_department_officer(session, grv)
     grv.sensitive = resumed.policy_decision.sensitive
     grv.identity_hiding = resumed.policy_decision.identity_hiding
     grv.status = "In Progress"
@@ -941,6 +991,8 @@ def list_grievances(
     stmt = select(Grievance, User.full_name).outerjoin(User, Grievance.citizen_id == User.id)
     if actor.role == "CITIZEN":
         stmt = stmt.where(Grievance.citizen_id == actor.id)
+    elif actor.role == "DEPARTMENT":
+        stmt = stmt.where(Grievance.department_id == actor.department_id)
     elif actor.role == "OFFICER" and actor.department_id != "D020":
         stmt = stmt.where(Grievance.department_id == actor.department_id)
     elif department_id:
@@ -1171,7 +1223,9 @@ def reassign_grievance(
 
     old_dept = grv.department_id
     grv.department_id = dept.department_id
-    grv.assigned_to_label = req.assignee_label or f"{dept.department_name} - Duty Officer"
+    _assign_department_officer(session, grv)
+    if req.assignee_label:
+        grv.assigned_to_label = req.assignee_label.strip()
     session.add(
         AuditLog(
             grievance_id=grv.id,

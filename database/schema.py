@@ -115,11 +115,14 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     full_name: Mapped[str] = mapped_column(String(160), nullable=False)
     role: Mapped[str] = mapped_column(String(24), nullable=False)  # CITIZEN | OFFICER | ADMIN
+    phone_number: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    account_status: Mapped[str] = mapped_column(String(16), nullable=False, default="APPROVED")
     department_id: Mapped[str | None] = mapped_column(
         String(16), ForeignKey("departments.department_id", ondelete="SET NULL"), nullable=True
     )
     preferred_language: Mapped[str] = mapped_column(String(8), nullable=False, default="en")
     is_demo_account: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    gender: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
@@ -191,6 +194,9 @@ class Grievance(Base):
         String(16), ForeignKey("departments.department_id", ondelete="RESTRICT"), nullable=False
     )
     assigned_to_label: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    assigned_officer_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     broad_location_taluka: Mapped[str] = mapped_column(String(80), nullable=False)
     broad_location_locality: Mapped[str] = mapped_column(String(120), nullable=False)
     submission_date: Mapped[date] = mapped_column(Date, nullable=False)
@@ -373,4 +379,55 @@ class Notification(Base):
     language: Mapped[str] = mapped_column(String(16), nullable=False, default="en")
     message: Mapped[str] = mapped_column(Text, nullable=False)
     is_read: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+
+class GoogleIdentity(Base):
+    __tablename__ = "google_identities"
+    __table_args__ = (
+        UniqueConstraint("provider", "provider_subject", name="uq_google_identity_provider_subject"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    provider: Mapped[str] = mapped_column(String(32), nullable=False, default="google")
+    provider_subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    provider_email: Mapped[str] = mapped_column(String(180), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class GooglePendingRegistration(Base):
+    __tablename__ = "google_pending_registrations"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    provider: Mapped[str] = mapped_column(String(32), nullable=False, default="google")
+    provider_subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    provider_email: Mapped[str] = mapped_column(String(180), nullable=False)
+    provider_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    provider_email_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    oauth_state_hash: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    nonce_hash: Mapped[str] = mapped_column(String(128), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(128), nullable=False, unique=True, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class UserSession(Base):
+    __tablename__ = "user_sessions"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    refresh_token_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)

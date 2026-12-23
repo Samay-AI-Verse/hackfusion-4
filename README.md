@@ -75,14 +75,16 @@ samadhan-setu/
 
 | Domain | Endpoints | Description |
 | :--- | :--- | :--- |
-| **Authentication** | `POST /auth/register`, `POST /auth/login`, `POST /auth/demo-login`, `GET /me` | JWT auth & RBAC (`CITIZEN`, `OFFICER`, `ADMIN`) |
+| **Authentication & Access** | `POST /auth/register`, `POST /auth/register-official`, `POST /auth/login`, `GET /auth/me`, `GET /auth/department-requests`, `PATCH /auth/department-requests/{id}`, `GET /auth/officer-requests`, `PATCH /auth/officer-requests/{id}` | Citizen, Department, Officer, and Admin roles; department access is approved by Admin, officer access by its Department |
 | **Catalog & Policy** | `GET /categories`, `PATCH /categories/{category_id}`, `GET /departments` | Category Master policies, SLAs, and department directory |
 | **Intake & Attachments** | `POST /grievances/intake-draft`, `POST /grievances/attachments`, `GET /grievances/attachments/{id}`, `POST /grievances` | Guardrailed multi-turn chat intake, raw photo evidence upload (non-AI), and grievance submission |
 | **Tracking & Feedback** | `GET /grievances/my`, `GET /grievances/track/{tracking_code}`, `POST /grievances/{id}/feedback` | Citizen history, public tracker, resolution confirmation or dispute-reopen loop |
-| **Officer Workbench** | `GET /grievances`, `GET /grievances/{id}`, `PATCH /grievances/{id}/assign`, `PATCH /grievances/{id}/status`, `GET /grievances/history/search` | Department queue, assignment, resolution submission, and `pgvector` precedent search |
+| **Department & Officer Workbench** | `GET /grievances`, `GET /grievances/{id}`, `PATCH /grievances/{id}/assign`, `PATCH /grievances/{id}/status`, `GET /grievances/history/search` | Department-scoped queue, approved officer routing, resolution submission, and `pgvector` precedent search |
 | **HITL & Operations** | `GET /approvals/pending`, `POST /approvals/{id}/decide`, `POST /work-orders` | Human-in-the-loop LangGraph checkpoint resume and idempotent mock work-orders |
 | **SLA & Governance** | `GET /sla/alerts`, `POST /sla/scan`, `GET /notifications`, `PATCH /notifications/{id}/read`, `GET /analytics/overview`, `GET /audit-logs` | Predictive SLA alerts, notifications, district analytics, and `AI_SYSTEM` audit logs |
 | **Health** | `GET /health`, `GET /health/ready` | Service liveness and PostgreSQL/`pgvector` readiness checks |
+
+Official account access follows a two-step approval: a new Department account remains locked until an Admin approves it; an Officer account remains locked until an approved Department manager approves it. New grievances are routed to their policy-selected department and, when an approved officer is available, assigned to the least-loaded officer in that department.
 
 ### Standalone AI Core API (`http://localhost:8001` · Swagger: `/docs`)
 
@@ -109,6 +111,16 @@ Populate `infrastructure/.env` with:
 - `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, and `LANGFUSE_HOST`
 - `JWT_SECRET_KEY`
 - `ENABLE_DEMO_AUTH=true` *(for local/hackathon demo logins only)*
+- `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` *(optional; for Google sign-in)*
+
+#### Configure Google sign-in
+1. In [Google Cloud Console](https://console.cloud.google.com/), create or select a project and configure the OAuth consent screen.
+2. Create an **OAuth client ID** of type **Web application**.
+3. Add `http://localhost:3000` as an authorized JavaScript origin and `http://localhost:8000/api/v1/auth/google/callback` as an authorized redirect URI.
+4. Copy the client ID and client secret into `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `infrastructure/.env`. Keep the secret backend-only; do not add it to any `NEXT_PUBLIC_*` variable.
+5. Set `GOOGLE_REDIRECT_URI` to the exact redirect URI registered in Google Cloud Console. Set `GOOGLE_FRONTEND_REDIRECT_URI=http://localhost:3000/login` (or your deployed login URL).
+
+This login flow uses Google OAuth/OpenID Connect and does **not** need a Google API key. Google sign-in is optional; citizen email/password login remains available.
 
 > If your host machine already runs a local PostgreSQL instance on port `5432`, set `POSTGRES_PORT=5434` (and `@localhost:5434` in `DATABASE_URL` / `SYNC_DATABASE_URL` / `CHECKPOINTER_DATABASE_URL`) in `infrastructure/.env`.
 
@@ -120,6 +132,8 @@ Populate `infrastructure/.env` with:
 # Start Postgres, FastAPI Backend (:8000), and Next.js Web Dashboard (:3000)
 .\scripts\dev.ps1
 ```
+
+In `development` and `demo`, starting the backend also applies pending Alembic migrations before serving requests. Initial database seeding is still performed by `.\scripts\init-db.ps1`.
 
 ### 3. Run Standalone AI Core (`:8001`)
 ```powershell
