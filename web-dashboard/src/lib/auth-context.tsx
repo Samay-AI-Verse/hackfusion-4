@@ -1,13 +1,19 @@
 "use client";
 
 import React, { createContext, useContext, useEffect, useState } from "react";
-import { api, getStoredToken, setStoredToken } from "@/lib/api";
+import {
+  api,
+  getStoredRefreshToken,
+  getStoredToken,
+  setStoredRefreshToken,
+  setStoredToken,
+} from "@/lib/api";
 import type { UserProfile } from "@/types/api";
 
 interface AuthContextValue {
   user: UserProfile | null;
   loading: boolean;
-  setSession: (token: string, user: UserProfile) => void;
+  setSession: (token: string, user: UserProfile, refreshToken?: string | null) => void;
   logout: () => void;
 }
 
@@ -38,13 +44,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       .finally(() => setLoading(false));
   }, []);
 
-  const setSession = (token: string, nextUser: UserProfile) => {
+  const setSession = (token: string, nextUser: UserProfile, refreshToken?: string | null) => {
     setStoredToken(token);
+    setStoredRefreshToken(refreshToken ?? null);
     setUser(nextUser);
   };
 
   const logout = () => {
+    const refreshToken = getStoredRefreshToken();
+    if (refreshToken) {
+      api.logout(refreshToken).catch((error: unknown) => {
+        console.error("Could not revoke the server session during logout.", error);
+      });
+    }
     setStoredToken(null);
+    setStoredRefreshToken(null);
     setUser(null);
   };
 

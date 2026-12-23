@@ -68,6 +68,41 @@ def test_standard_auth_register_and_login_flow(client) -> None:
     assert forbidden.status_code == 403
 
 
+def test_citizen_can_request_official_access_and_switch_back(client) -> None:
+    registered = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "citizen.upgrade@example.com",
+            "password": "StrongPassword#123",
+            "full_name": "Citizen Upgrade",
+            "preferred_language": "en",
+        },
+    )
+    assert registered.status_code == 201, registered.text
+    citizen_token = registered.json()["access_token"]
+
+    request = client.post(
+        "/api/v1/auth/request-official-upgrade",
+        json={"role": "OFFICER", "department_id": "D001"},
+        headers=_auth_headers(citizen_token),
+    )
+    assert request.status_code == 200, request.text
+    assert request.json()["user"]["role"] == "OFFICER"
+    assert request.json()["user"]["account_status"] == "PENDING"
+    assert client.post(
+        "/api/v1/auth/login",
+        json={"email": "citizen.upgrade@example.com", "password": "StrongPassword#123"},
+    ).status_code == 403
+
+    switched = client.post(
+        "/api/v1/auth/switch-to-citizen",
+        json={"email": "citizen.upgrade@example.com", "password": "StrongPassword#123"},
+    )
+    assert switched.status_code == 200, switched.text
+    assert switched.json()["user"]["role"] == "CITIZEN"
+    assert switched.json()["user"]["account_status"] == "APPROVED"
+
+
 def test_sensitive_hitl_pii_masking_rbac_and_dispute_reopen_lifecycle(client, db_session_factory) -> None:
     citizen_token = client.post("/api/v1/auth/demo-login", json={"demo_persona": "CITIZEN"}).json()["access_token"]
     pwd_token = client.post("/api/v1/auth/demo-login", json={"demo_persona": "OFFICER_PWD"}).json()["access_token"]
@@ -225,7 +260,7 @@ def test_routine_auto_route_duplicate_cluster_notifications_and_work_order_idemp
 
     monkeypatch.setattr(IntakeAgent, "extract_draft", _mock_high_conf_extract)
 
-    # 1. First routine physical ticket (C001 pothole) -> auto-routes & creates mock work-order, stays 'In Progress'
+    # Routine, high-confidence C001 complaints may auto-resolve; citizen feedback can dispute them later.
     d1 = client.post(
         "/api/v1/grievances/intake-draft",
         data={"text": "Large potholes near Bhokar Bus Stand main road.", "language_hint": "en"},
@@ -238,8 +273,8 @@ def test_routine_auto_route_duplicate_cluster_notifications_and_work_order_idemp
         headers=_auth_headers(citizen_token),
     )
     assert g1_res.status_code == 201
-    assert g1_res.json()["triage_status"] == "ROUTED_AND_WORK_ORDER_CREATED"
-    assert g1_res.json()["grievance"]["status"] == "In Progress"
+    assert g1_res.json()["triage_status"] == "ROUTED_AND_AUTO_RESOLVED"
+    assert g1_res.json()["grievance"]["status"] == "Resolved"
     g1_id = g1_res.json()["grievance"]["id"]
     g1_code = g1_res.json()["grievance"]["tracking_code"]
 
@@ -288,7 +323,7 @@ def test_routine_auto_route_duplicate_cluster_notifications_and_work_order_idemp
     wo1 = client.post(
         "/api/v1/work-orders",
         json={
-            "grievance_id": g1_id,
+            "grievance_id": g2_id,
             "department_id": "D001",
             "idempotency_key": "manual-wo-unique-1",
             "summary": "Dispatch asphalt crew",
@@ -298,7 +333,7 @@ def test_routine_auto_route_duplicate_cluster_notifications_and_work_order_idemp
     wo2 = client.post(
         "/api/v1/work-orders",
         json={
-            "grievance_id": g1_id,
+            "grievance_id": g2_id,
             "department_id": "D001",
             "idempotency_key": "manual-wo-unique-1",
             "summary": "Dispatch asphalt crew",
@@ -718,6 +753,61 @@ def test_department_and_officer_access_requires_two_level_approval(
     assert client.get(
         "/api/v1/grievances", headers=_auth_headers(dept_two_token)
     ).json() == []
+
+    officer_draft = client.post(
+        "/api/v1/grievances/intake-draft",
+        data={"text": "Potholes near my home in Bhokar.", "language_hint": "en"},
+        headers=_auth_headers(officer_token),
+    )
+    assert officer_draft.status_code == 200, officer_draft.text
+    officer_submission = client.post(
+        "/api/v1/grievances",
+        json={
+            "draft_id": officer_draft.json()["draft_id"],
+            "idempotency_key": "officer-own-citizen-complaint",
+            "confirmed_category_id": "C001",
+            "confirmed_taluka": "Bhokar",
+            "confirmed_locality": "Bhokar Town",
+        },
+        headers=_auth_headers(officer_token),
+    )
+    assert officer_submission.status_code == 201, officer_submission.text
+    officer_grievance_id = officer_submission.json()["grievance"]["id"]
+    assert [
+        item["id"]
+        for item in client.get(
+            "/api/v1/grievances/my", headers=_auth_headers(officer_token)
+        ).json()
+    ] == [officer_grievance_id]
+    assert client.get(
+        f"/api/v1/grievances/{officer_grievance_id}", headers=_auth_headers(officer_token)
+    ).status_code == 200
+
+    department_draft = client.post(
+        "/api/v1/grievances/intake-draft",
+        data={"text": "Broken streetlight near my home in Bhokar.", "language_hint": "en"},
+        headers=_auth_headers(dept_one_token),
+    )
+    assert department_draft.status_code == 200, department_draft.text
+    department_submission = client.post(
+        "/api/v1/grievances",
+        json={
+            "draft_id": department_draft.json()["draft_id"],
+            "idempotency_key": "department-own-citizen-complaint",
+            "confirmed_category_id": "C001",
+            "confirmed_taluka": "Bhokar",
+            "confirmed_locality": "Bhokar Town",
+        },
+        headers=_auth_headers(dept_one_token),
+    )
+    assert department_submission.status_code == 201, department_submission.text
+    department_grievance_id = department_submission.json()["grievance"]["id"]
+    assert [
+        item["id"]
+        for item in client.get(
+            "/api/v1/grievances/my", headers=_auth_headers(dept_one_token)
+        ).json()
+    ] == [department_grievance_id]
 
     from database.schema import Notification, User
     import uuid

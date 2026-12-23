@@ -11,6 +11,7 @@ import {
   ArrowUp,
   ArrowUpDown,
   Bell,
+  Building2,
   Calendar,
   Check,
   CheckCircle2,
@@ -188,66 +189,69 @@ function ComplaintDonut({
   review: number;
   resolved: number;
 }) {
-  const size = 104;
-  const stroke = 10;
-  const radius = (size - stroke) / 2;
-  const circumference = 2 * Math.PI * radius;
+  const size = 140;
+  const cx = size / 2;
+  const cy = size / 2;
+  const r = 58;
+
+  const slices = [
+    { key: "resolved", value: resolved, color: "#16a34a" },
+    { key: "review", value: review, color: "#44403c" },
+    { key: "active", value: active, color: "#cf6d39" },
+  ].filter((s) => s.value > 0);
 
   const safeTotal = total > 0 ? total : 1;
-  const resolvedLen = total > 0 ? (resolved / safeTotal) * circumference : 0;
-  const activeLen = total > 0 ? (active / safeTotal) * circumference : 0;
-  const reviewLen = total > 0 ? (review / safeTotal) * circumference : 0;
+  const polar = (angleDeg: number) => {
+    const rad = ((angleDeg - 90) * Math.PI) / 180;
+    return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) };
+  };
+
+  let cursor = 0;
+  const paths = slices.map((s) => {
+    const sweep = (s.value / safeTotal) * 360;
+    const start = cursor;
+    const end = cursor + sweep;
+    cursor = end;
+    if (sweep >= 359.99) {
+      return (
+        <circle key={s.key} cx={cx} cy={cy} r={r} fill={s.color} />
+      );
+    }
+    const p1 = polar(start);
+    const p2 = polar(end);
+    const largeArc = sweep > 180 ? 1 : 0;
+    const d = `M ${cx} ${cy} L ${p1.x} ${p1.y} A ${r} ${r} 0 ${largeArc} 1 ${p2.x} ${p2.y} Z`;
+    return (
+      <path
+        key={s.key}
+        d={d}
+        fill={s.color}
+        stroke="#faf8f4"
+        strokeWidth={2.5}
+        strokeLinejoin="round"
+        className="transition-all duration-500"
+      />
+    );
+  });
+
   const resolvedPct = total > 0 ? Math.round((resolved / total) * 100) : 0;
 
   return (
-    <div className="relative flex h-[104px] w-[104px] shrink-0 items-center justify-center">
-      <svg width={size} height={size} className="-rotate-90" aria-hidden="true">
-        <circle cx={size / 2} cy={size / 2} r={radius} fill="none" stroke="#e2dcd1" strokeWidth={stroke} />
-        {total > 0 && (
-          <>
-            <circle
-              cx={size / 2}
-              cy={size / 2}
-              r={radius}
-              fill="none"
-              stroke="#16a34a"
-              strokeWidth={stroke}
-              strokeDasharray={`${resolvedLen} ${circumference}`}
-              strokeDashoffset={0}
-              strokeLinecap="butt"
-              className="transition-all duration-500"
-            />
-            <circle
-              cx={size / 2}
-              cy={size / 2}
-              r={radius}
-              fill="none"
-              stroke="#cf6d39"
-              strokeWidth={stroke}
-              strokeDasharray={`${activeLen} ${circumference}`}
-              strokeDashoffset={-resolvedLen}
-              strokeLinecap="butt"
-              className="transition-all duration-500"
-            />
-            <circle
-              cx={size / 2}
-              cy={size / 2}
-              r={radius}
-              fill="none"
-              stroke="#57534e"
-              strokeWidth={stroke}
-              strokeDasharray={`${reviewLen} ${circumference}`}
-              strokeDashoffset={-(resolvedLen + activeLen)}
-              strokeLinecap="butt"
-              className="transition-all duration-500"
-            />
-          </>
+    <div className="relative flex h-[140px] w-[140px] shrink-0 items-center justify-center">
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
+        {total === 0 ? (
+          <circle cx={cx} cy={cy} r={r} fill="#e6dfd4" />
+        ) : (
+          paths
         )}
+        <circle cx={cx} cy={cy} r={24} fill="#faf8f4" />
       </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center leading-tight">
-        <span className="font-mono text-xl font-bold text-[#161614]">{total}</span>
-        <span className="text-[10px] font-medium text-[#78716c]">
-          {total > 0 ? `${resolvedPct}% done` : "Total"}
+      <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center leading-none">
+        <span className="font-mono text-sm font-bold text-[#161614]">
+          {total > 0 ? `${resolvedPct}%` : "0"}
+        </span>
+        <span className="mt-0.5 text-[9px] font-medium uppercase tracking-wide text-[#78716c]">
+          done
         </span>
       </div>
     </div>
@@ -303,6 +307,9 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
   // First-time language onboarding modal (ONLY shown once per user!)
   const [showLangOnboarding, setShowLangOnboarding] = useState(false);
   const [selectedOnboardingLang, setSelectedOnboardingLang] = useState<"mr" | "en" | "hi">("mr");
+  const [officialRequestOpen, setOfficialRequestOpen] = useState(false);
+  const [officialRequestRole, setOfficialRequestRole] = useState<"DEPARTMENT" | "OFFICER">("OFFICER");
+  const [officialRequestDepartmentId, setOfficialRequestDepartmentId] = useState("");
 
   // Queries
   const grievancesQ = useQuery({
@@ -325,6 +332,11 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
     queryFn: () => api.getGrievance(selectedGrievanceId || ""),
     enabled: Boolean(user && selectedGrievanceId && view === "detail"),
   });
+  const registrationDepartmentsQ = useQuery({
+    queryKey: ["registration-departments"],
+    queryFn: api.registrationDepartments,
+    enabled: officialRequestOpen,
+  });
 
   const markReadMut = useMutation({
     mutationFn: (id: string) => api.markNotificationRead(id),
@@ -341,6 +353,18 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
       qc.invalidateQueries({ queryKey: ["my-grievances"] });
     },
     onError: (err) => setFeedbackError(err instanceof Error ? err.message : "Action failed"),
+  });
+  const officialRequestMut = useMutation({
+    mutationFn: () =>
+      api.requestOfficialUpgrade({
+        role: officialRequestRole,
+        department_id: officialRequestDepartmentId,
+      }),
+    onSuccess: () => {
+      setOfficialRequestOpen(false);
+      logout();
+      router.replace("/login?status=official-pending");
+    },
   });
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -769,27 +793,6 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
           >
             Go to Login
           </Link>
-        </div>
-      </div>
-    );
-  }
-
-  if (user.role !== "CITIZEN" && user.role !== "ADMIN") {
-    return (
-      <div className="flex min-h-dvh items-center justify-center bg-[#121210] p-4">
-        <div className="w-full max-w-md rounded-[16px] bg-[#f3efe8] p-6 text-center shadow-xl">
-          <h2 className="text-lg font-bold text-rose-700">403 · Access Restricted</h2>
-          <p className="mt-1 text-sm text-[#57534e]">
-            Your role ({user.role}) cannot access the citizen workspace.
-          </p>
-          <button
-            suppressHydrationWarning
-            type="button"
-            onClick={() => router.push(user.role === "OFFICER" ? "/officer/queue" : "/admin")}
-            className="mt-4 rounded-[10px] bg-[#161614] px-5 py-2 text-sm font-medium text-white"
-          >
-            Return to My Portal
-          </button>
         </div>
       </div>
     );
@@ -1361,9 +1364,6 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
             <Sparkles className="h-3 w-3 text-[#cf6d39]" />
             Civic Intake
           </span>
-          <span className="inline-flex items-center gap-1.5 rounded-[8px] border border-[#e0d9cc] bg-[#faf8f4] px-2.5 py-1 font-mono text-[11px] font-medium text-[#57534e]">
-            AUTO · MR / HI / EN
-          </span>
           {draftReady && attachments.length === 0 && !pendingPhoto && (
             <button
               suppressHydrationWarning
@@ -1553,6 +1553,24 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
             </div>
           )}
 
+          {user.role === "CITIZEN" && (
+            <button
+              suppressHydrationWarning
+              type="button"
+              title={collapsed ? "Request official access" : undefined}
+              onClick={() => {
+                officialRequestMut.reset();
+                setOfficialRequestOpen(true);
+              }}
+              className={`flex w-full items-center justify-center gap-2 rounded-full border border-white/[0.12] bg-[#201e1b] py-2 text-xs font-semibold text-[#d6d1c8] transition-all hover:border-[#cf6d39]/50 hover:bg-[#3a332d] hover:text-[#e89f74] ${
+                collapsed ? "px-0" : "px-4"
+              }`}
+            >
+              <Building2 className="h-3.5 w-3.5 shrink-0" />
+              {!collapsed && <span>Request official access</span>}
+            </button>
+          )}
+
           <button
             suppressHydrationWarning
             type="button"
@@ -1694,7 +1712,41 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
                       </div>
                     )}
 
-                    {messages.map((m) => (
+                    {!draft && !chatLoading && messages.length === 1 && messages[0].id === "welcome" ? (
+                      <div className="flex min-h-[54vh] flex-col items-center justify-center px-4 text-center">
+                        <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-[#e8d2c4] bg-[#cf6d39]/12 text-[#cf6d39]">
+                          <Sparkles className="h-6 w-6" />
+                        </div>
+                        <h2 className="text-xl font-bold tracking-tight text-[#161614] sm:text-2xl">
+                          Report a Civic Issue
+                        </h2>
+                        <p className="mt-2 max-w-md text-sm leading-relaxed text-[#57534e]">
+                          Describe your problem naturally in{" "}
+                          <span className="font-semibold text-[#161614]">
+                            Marathi, Hindi, Hinglish, or English
+                          </span>{" "}
+                          using text, voice, or a photo. Details are structured automatically on the right.
+                        </p>
+                        <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                          {QUICK_PROMPTS.map((item) => {
+                            const Icon = item.icon;
+                            return (
+                              <button
+                                suppressHydrationWarning
+                                key={item.id}
+                                type="button"
+                                onClick={() => void sendPromptMessage(item.prompt)}
+                                className="inline-flex items-center gap-1.5 rounded-full border border-[#d6cfc2] bg-[#faf8f4] px-3.5 py-2 text-xs font-medium text-[#292524] transition hover:border-[#cf6d39]/60 hover:bg-[#f4e7de]"
+                              >
+                                <Icon className="h-3.5 w-3.5 text-[#cf6d39]" />
+                                {item.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ) : (
+                      messages.map((m) => (
                       <div
                         key={m.id}
                         className={`flex items-start gap-2.5 ${
@@ -1731,7 +1783,7 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
                           </span>
                         )}
                       </div>
-                    ))}
+                    )))}
 
                     {chatLoading && <ChatMessageSkeleton />}
 
@@ -1787,14 +1839,45 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
                           </div>
                         </dl>
                         {draft.extraction.additional_issue_records && draft.extraction.additional_issue_records.length > 0 && (
-                          <div className="mt-3 rounded-[10px] border border-[#e0d9cc] bg-white px-3 py-2 text-xs">
-                            <p className="font-mono text-[10px] font-semibold uppercase text-[#cf6d39]">
-                              Also Included (Separate Ticket)
-                            </p>
+                          <div className="mt-3 space-y-2.5">
                             {draft.extraction.additional_issue_records.map((sec, idx) => (
-                              <p key={`${sec.category_id}-${idx}`} className="mt-0.5 text-[#292524]">
-                                • {sec.category_name} — {sec.subcategory}
-                              </p>
+                              <div
+                                key={`${sec.category_id}-${idx}`}
+                                className="rounded-[12px] border border-[#e0d9cc] bg-white p-3.5"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#efe9df] pb-2">
+                                  <span className="text-xs font-semibold text-[#161614]">
+                                    Complaint #{idx + 2} · {sec.category_name}
+                                  </span>
+                                  <span className="rounded-full bg-[#cf6d39]/12 px-2 py-0.5 text-[10px] font-semibold text-[#c2410c]">
+                                    Separate ticket
+                                  </span>
+                                </div>
+                                <dl className="mt-2.5 grid grid-cols-1 gap-x-4 gap-y-2 text-xs sm:grid-cols-2">
+                                  <div>
+                                    <dt className="font-mono text-[10px] uppercase text-[#78716c]">Issue</dt>
+                                    <dd className="font-medium text-[#161614]">{sec.subcategory}</dd>
+                                  </div>
+                                  <div>
+                                    <dt className="font-mono text-[10px] uppercase text-[#78716c]">Duration</dt>
+                                    <dd className="font-medium text-[#161614]">
+                                      {sec.duration_text || confirmedDuration || "Not specified"}
+                                    </dd>
+                                  </div>
+                                  <div>
+                                    <dt className="font-mono text-[10px] uppercase text-[#78716c]">Location</dt>
+                                    <dd className="font-medium text-[#161614]">
+                                      {confirmedLocality && confirmedTaluka
+                                        ? `${confirmedLocality}, ${confirmedTaluka}`
+                                        : confirmedTaluka || sec.location || "Not specified"}
+                                    </dd>
+                                  </div>
+                                  <div>
+                                    <dt className="font-mono text-[10px] uppercase text-[#78716c]">Description</dt>
+                                    <dd className="font-medium text-[#292524]">{sec.description}</dd>
+                                  </div>
+                                </dl>
+                              </div>
                             ))}
                           </div>
                         )}
@@ -1847,93 +1930,79 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
                     </p>
                   </div>
 
-                  {/* Single Clickable Complaint Snapshot Card with Donut & Bars */}
-                  <button
-                    suppressHydrationWarning
-                    type="button"
-                    onClick={() => setView("records")}
-                    className="group flex w-full flex-col items-center gap-5 rounded-[16px] border border-[#e0d9cc] bg-[#faf8f4] p-5 text-left transition-all hover:border-[#cf6d39]/60 sm:flex-row sm:p-6"
-                  >
-                    <ComplaintDonut
-                      total={stats.total}
-                      active={stats.active}
-                      review={stats.review}
-                      resolved={stats.resolved}
-                    />
-
-                    <div className="w-full flex-1 space-y-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-semibold text-[#161614]">
-                          Complaint Snapshot
-                        </span>
-                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#cf6d39] transition-transform group-hover:translate-x-0.5">
-                          View all <ArrowRight className="h-3.5 w-3.5" />
-                        </span>
+                  {/* Upgraded Dashboard Snapshot Card with Filled Pie Chart & KPI Tiles */}
+                  <div className="rounded-[18px] border border-[#e0d9cc] bg-[#faf8f4] p-5 sm:p-6">
+                    <div className="mb-4 flex items-center justify-between gap-2">
+                      <div>
+                        <h2 className="text-sm font-semibold text-[#161614]">
+                          Complaint Overview
+                        </h2>
+                        <p className="text-xs text-[#78716c]">
+                          Live status distribution of your submitted grievances
+                        </p>
                       </div>
+                      <button
+                        suppressHydrationWarning
+                        type="button"
+                        onClick={() => setView("records")}
+                        className="inline-flex items-center gap-1 rounded-full border border-[#d6cfc2] bg-white px-3 py-1.5 text-xs font-semibold text-[#cf6d39] transition hover:border-[#cf6d39]"
+                      >
+                        View all <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
 
-                      <div className="space-y-2 text-xs">
-                        <div className="space-y-1">
-                          <div className="flex items-center justify-between text-[#57534e]">
-                            <span className="flex items-center gap-1.5">
-                              <span className="h-2 w-2 rounded-full bg-[#cf6d39]" />
-                              In Progress
-                            </span>
-                            <span className="font-mono font-semibold text-[#161614]">
-                              {stats.active}
-                            </span>
-                          </div>
-                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#e6dfd4]">
-                            <div
-                              className="h-full rounded-full bg-[#cf6d39] transition-all duration-500"
-                              style={{
-                                width: `${stats.total > 0 ? Math.max(stats.active > 0 ? 10 : 0, (stats.active / stats.total) * 100) : 0}%`,
-                              }}
-                            />
-                          </div>
+                    <div className="flex flex-col items-center gap-6 sm:flex-row">
+                      <ComplaintDonut
+                        total={stats.total}
+                        active={stats.active}
+                        review={stats.review}
+                        resolved={stats.resolved}
+                      />
+
+                      <div className="grid w-full flex-1 grid-cols-1 gap-2.5 sm:grid-cols-3">
+                        <div className="rounded-[12px] border border-[#e8e1d5] bg-white px-3.5 py-3">
+                          <span className="flex items-center gap-1.5 text-[11px] font-medium text-[#78716c]">
+                            <span className="h-2.5 w-2.5 rounded-full bg-[#cf6d39]" />
+                            In Progress
+                          </span>
+                          <p className="mt-1.5 font-mono text-2xl font-bold text-[#161614]">
+                            {stats.active}
+                          </p>
                         </div>
-
-                        <div className="space-y-1">
-                          <div className="flex items-center justify-between text-[#57534e]">
-                            <span className="flex items-center gap-1.5">
-                              <span className="h-2 w-2 rounded-full bg-[#57534e]" />
-                              Pending Review
-                            </span>
-                            <span className="font-mono font-semibold text-[#161614]">
-                              {stats.review}
-                            </span>
-                          </div>
-                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#e6dfd4]">
-                            <div
-                              className="h-full rounded-full bg-[#57534e] transition-all duration-500"
-                              style={{
-                                width: `${stats.total > 0 ? Math.max(stats.review > 0 ? 10 : 0, (stats.review / stats.total) * 100) : 0}%`,
-                              }}
-                            />
-                          </div>
+                        <div className="rounded-[12px] border border-[#e8e1d5] bg-white px-3.5 py-3">
+                          <span className="flex items-center gap-1.5 text-[11px] font-medium text-[#78716c]">
+                            <span className="h-2.5 w-2.5 rounded-full bg-[#44403c]" />
+                            Pending Review
+                          </span>
+                          <p className="mt-1.5 font-mono text-2xl font-bold text-[#161614]">
+                            {stats.review}
+                          </p>
                         </div>
-
-                        <div className="space-y-1">
-                          <div className="flex items-center justify-between text-[#57534e]">
-                            <span className="flex items-center gap-1.5">
-                              <span className="h-2 w-2 rounded-full bg-[#16a34a]" />
-                              Resolved
-                            </span>
-                            <span className="font-mono font-semibold text-[#161614]">
-                              {stats.resolved}
-                            </span>
-                          </div>
-                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#e6dfd4]">
-                            <div
-                              className="h-full rounded-full bg-[#16a34a] transition-all duration-500"
-                              style={{
-                                width: `${stats.total > 0 ? Math.max(stats.resolved > 0 ? 10 : 0, (stats.resolved / stats.total) * 100) : 0}%`,
-                              }}
-                            />
-                          </div>
+                        <div className="rounded-[12px] border border-[#e8e1d5] bg-white px-3.5 py-3">
+                          <span className="flex items-center gap-1.5 text-[11px] font-medium text-[#78716c]">
+                            <span className="h-2.5 w-2.5 rounded-full bg-[#16a34a]" />
+                            Resolved
+                          </span>
+                          <p className="mt-1.5 font-mono text-2xl font-bold text-[#161614]">
+                            {stats.resolved}
+                          </p>
                         </div>
                       </div>
                     </div>
-                  </button>
+
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#e8e1d5] pt-3 text-xs text-[#57534e]">
+                      <span>
+                        Total filed:{" "}
+                        <strong className="font-mono text-[#161614]">{stats.total}</strong>
+                      </span>
+                      <span>
+                        Resolution rate:{" "}
+                        <strong className="font-mono text-[#16a34a]">
+                          {stats.total > 0 ? Math.round((stats.resolved / stats.total) * 100) : 0}%
+                        </strong>
+                      </span>
+                    </div>
+                  </div>
 
                   {/* Single Clean Line of Starter Pills */}
                   <div className="flex flex-wrap items-center gap-2">
@@ -2893,6 +2962,95 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
                 >
                   Open full status timeline <ArrowRight className="h-3 w-3" />
                 </Link>
+              </div>
+            )}
+
+            {officialRequestOpen && (
+              <div
+                className="fixed inset-0 z-[70] flex items-center justify-center bg-[#121210]/75 p-4 backdrop-blur-sm"
+                onClick={() => setOfficialRequestOpen(false)}
+              >
+                <div
+                  className="w-full max-w-md rounded-[18px] border border-[#d6cfc2] bg-[#f3efe8] p-6 shadow-2xl"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <h2 className="text-base font-bold text-[#161614]">Request official access</h2>
+                    <button
+                      type="button"
+                      onClick={() => setOfficialRequestOpen(false)}
+                      className="rounded-[8px] p-1 text-[#78716c] hover:bg-[#e5dfd3]"
+                      aria-label="Close official access request"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                  <p className="mt-1 text-xs leading-relaxed text-[#78716c]">
+                    Your Citizen access changes while this request is reviewed. You can switch back to
+                    Citizen access from the sign-in page if it is still pending or gets rejected.
+                  </p>
+                  <form
+                    className="mt-4 space-y-3"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      officialRequestMut.mutate();
+                    }}
+                  >
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-[#57534e]">Access type</label>
+                      <select
+                        value={officialRequestRole}
+                        onChange={(e) =>
+                          setOfficialRequestRole(e.target.value as "DEPARTMENT" | "OFFICER")
+                        }
+                        className="w-full rounded-[10px] border border-[#d6cfc2] bg-white px-3 py-2 text-sm text-[#161614] focus:border-[#cf6d39] focus:outline-none"
+                      >
+                        <option value="OFFICER">Department Officer</option>
+                        <option value="DEPARTMENT">Department Administrator</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-[#57534e]">Department</label>
+                      <select
+                        required
+                        value={officialRequestDepartmentId}
+                        onChange={(e) => setOfficialRequestDepartmentId(e.target.value)}
+                        className="w-full rounded-[10px] border border-[#d6cfc2] bg-white px-3 py-2 text-sm text-[#161614] focus:border-[#cf6d39] focus:outline-none"
+                      >
+                        <option value="">
+                          {registrationDepartmentsQ.isLoading ? "Loading departments..." : "Select department"}
+                        </option>
+                        {registrationDepartmentsQ.data?.map((department) => (
+                          <option key={department.department_id} value={department.department_id}>
+                            {department.department_name}
+                          </option>
+                        ))}
+                      </select>
+                      {registrationDepartmentsQ.isError && (
+                        <p role="alert" className="mt-1 text-xs text-rose-800">
+                          {registrationDepartmentsQ.error.message}
+                        </p>
+                      )}
+                    </div>
+                    {officialRequestMut.isError && (
+                      <p role="alert" className="rounded-[9px] bg-rose-50 px-3 py-2 text-xs text-rose-800">
+                        {officialRequestMut.error.message}
+                      </p>
+                    )}
+                    <button
+                      type="submit"
+                      disabled={
+                        officialRequestMut.isPending ||
+                        registrationDepartmentsQ.isLoading ||
+                        !officialRequestDepartmentId
+                      }
+                      className="flex w-full items-center justify-center gap-2 rounded-[10px] bg-[#161614] py-2.5 text-sm font-semibold text-white hover:bg-[#cf6d39] disabled:opacity-50"
+                    >
+                      {officialRequestMut.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
+                      {officialRequestMut.isPending ? "Submitting request..." : "Submit for approval"}
+                    </button>
+                  </form>
+                </div>
               </div>
             )}
           </div>

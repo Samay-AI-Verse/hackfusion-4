@@ -4,7 +4,6 @@ import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
-  ArrowRight,
   Building2,
   Check,
   Eye,
@@ -17,59 +16,15 @@ import {
   User,
   X,
 } from "lucide-react";
-import { api } from "@/lib/api";
+import { api, setStoredRefreshToken, setStoredToken } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
-import type { Role } from "@/types/api";
+import type { DepartmentOption, Role } from "@/types/api";
 
-type PortalType = "citizen" | "organization";
-type CitizenStep = "login" | "google-email" | "complete-profile";
-type LanguageOption = "mr" | "hi" | "en";
-type GenderOption = "female" | "male" | "other" | "prefer_not_to_say";
-
-interface SlideItem {
-  badge: string;
-  headline: string;
-  subtitle: string;
-}
-
-const CITIZEN_SLIDES: SlideItem[] = [
-  {
-    badge: "Multilingual AI Intake",
-    headline: "Voice Your Issue,\nBuild a Better District",
-    subtitle: "Report grievances effortlessly in Marathi, Hindi, or English.",
-  },
-  {
-    badge: "Privacy First",
-    headline: "Transparent Tracking,\nProtected Identity",
-    subtitle: "Track live SLA progress while sensitive reports stay confidential.",
-  },
-  {
-    badge: "Smart Redressal",
-    headline: "Faster Resolution,\nCitizen-First Service",
-    subtitle: "Policy-gated routing connects your concern to the right department.",
-  },
-];
-
-const ORG_SLIDES: SlideItem[] = [
-  {
-    badge: "Official Workspace",
-    headline: "Unified Oversight,\nAccountable Governance",
-    subtitle: "Review escalations, manage department queues, and uphold SLAs.",
-  },
-  {
-    badge: "Human-in-the-Loop",
-    headline: "Policy-Gated Decisions,\nFull Audit Trail",
-    subtitle: "Every sensitive case is verified by authorized officers before dispatch.",
-  },
-  {
-    badge: "District Analytics",
-    headline: "Real-Time Insights,\nProactive Resolution",
-    subtitle: "Spot taluka hotspots early and resolve citizen issues before breach.",
-  },
-];
+type OnboardingRole = "CITIZEN" | "DEPARTMENT" | "OFFICER";
 
 function routeForRole(role: Role): string {
   if (role === "ADMIN") return "/admin";
+  if (role === "DEPARTMENT") return "/department";
   if (role === "OFFICER") return "/officer/queue";
   return "/citizen";
 }
@@ -98,134 +53,196 @@ function GoogleIcon({ className = "h-4 w-4" }: { className?: string }) {
 }
 
 const INPUT_BASE =
-  "w-full rounded-xl border border-[#ddd6ca] bg-[#faf8f4] px-3.5 py-2 text-sm text-[#161614] placeholder:text-[#9a9387] transition-all focus:border-[#cf6d39] focus:bg-white focus:outline-none focus:ring-4 focus:ring-[#cf6d39]/10";
+  "w-full rounded-xl border border-[#ddd6ca] bg-[#faf8f4] px-3.5 py-2.5 text-sm text-[#161614] placeholder:text-[#9a9387] transition-all focus:border-[#cf6d39] focus:bg-white focus:outline-none focus:ring-4 focus:ring-[#cf6d39]/10";
 
 const ORG_INPUT_BASE =
-  "w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 transition-all focus:border-slate-900 focus:bg-white focus:outline-none focus:ring-4 focus:ring-slate-900/10";
+  "w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 transition-all focus:border-slate-900 focus:bg-white focus:outline-none focus:ring-4 focus:ring-slate-900/10";
 
 export function AuthPortal() {
   const { setSession } = useAuth();
   const router = useRouter();
 
-  const [portal, setPortal] = useState<PortalType>("citizen");
-  const [citizenStep, setCitizenStep] = useState<CitizenStep>("login");
-  const [slideIndex, setSlideIndex] = useState(0);
+  const [adminMode, setAdminMode] = useState(false);
 
-  // Form states
+  // Login form state
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
-  const [fullName, setFullName] = useState("");
-  const [mobile, setMobile] = useState("");
-  const [gender, setGender] = useState<GenderOption>("prefer_not_to_say");
-  const [lang, setLang] = useState<LanguageOption>("mr");
-  const [agreedTerms, setAgreedTerms] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
 
-  // UI states
-  const [error, setError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
+  // Google new-user onboarding popup state
+  const [pendingToken, setPendingToken] = useState<string | null>(null);
+  const [googleEmail, setGoogleEmail] = useState("");
+  const [selectedRole, setSelectedRole] = useState<OnboardingRole>("CITIZEN");
+  const [fullName, setFullName] = useState("");
+  const [mobile, setMobile] = useState("");
+  const [regPassword, setRegPassword] = useState("");
+  const [regConfirmPassword, setRegConfirmPassword] = useState("");
+  const [showRegPassword, setShowRegPassword] = useState(false);
+  const [departmentId, setDepartmentId] = useState("");
+  const [departments, setDepartments] = useState<DepartmentOption[]>([]);
+  const [agreedTerms, setAgreedTerms] = useState(true);
   const [showTermsModal, setShowTermsModal] = useState(false);
 
-  const slides = portal === "citizen" ? CITIZEN_SLIDES : ORG_SLIDES;
-  const activeSlide = slides[slideIndex % slides.length];
-
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setSlideIndex((prev) => (prev + 1) % slides.length);
-    }, 5500);
-    return () => window.clearInterval(timer);
-  }, [slides.length]);
-
-  const handlePortalSwitch = (next: PortalType) => {
-    setPortal(next);
-    setSlideIndex(0);
-    setError(null);
-    setShowPassword(false);
-    if (next === "citizen") {
-      setCitizenStep("login");
-    }
-  };
-
-  const handleStepSwitch = (next: CitizenStep) => {
-    setCitizenStep(next);
-    setError(null);
-    setShowPassword(false);
-  };
+  // Feedback states
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [canSwitchToCitizen, setCanSwitchToCitizen] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
   const normalizeMobile = (val: string) => val.replace(/\D/g, "").slice(0, 10);
 
-  // Returning citizen email + password login
-  const handleCitizenLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    setSubmitting(true);
-    try {
-      const res = await api.login(email.trim(), password);
-      setSession(res.access_token, res.user);
-      router.push(routeForRole(res.user.role));
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Invalid email or password. New here? Continue with Google."
-      );
-    } finally {
-      setSubmitting(false);
-    }
-  };
+  // Handle Google OAuth callback hash
+  useEffect(() => {
+    if (!window.location.hash.startsWith("#google_")) return;
 
-  // Restricted official login (blocks citizen accounts)
-  const handleOrganizationLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    setSubmitting(true);
-    try {
-      const res = await api.login(email.trim(), password);
-      if (res.user.role === "CITIZEN") {
-        setError("This account is registered as a Citizen. Please use the Citizen tab to sign in.");
-        return;
-      }
-      setSession(res.access_token, res.user);
-      router.push(routeForRole(res.user.role));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Invalid official credentials.");
-    } finally {
-      setSubmitting(false);
-    }
-  };
+    const params = new URLSearchParams(window.location.hash.slice(1));
+    window.history.replaceState({}, document.title, `${window.location.pathname}${window.location.search}`);
 
-  // Step 1 of first-time Google onboarding: confirm email address
-  const handleConfirmGoogleEmail = (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    const cleaned = email.trim().toLowerCase();
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cleaned)) {
-      setError("Please enter a valid Google email address.");
+    const googleError = params.get("google_error");
+    if (googleError) {
+      setError(googleError);
       return;
     }
-    setEmail(cleaned);
-    setPassword("");
-    setConfirmPassword("");
-    setCitizenStep("complete-profile");
-  };
 
-  // Step 2 of first-time onboarding: simple profile details + password creation for future email logins
-  const handleCompleteProfile = async (e: React.FormEvent) => {
+    const accessToken = params.get("google_access_token");
+    if (accessToken) {
+      const refreshToken = params.get("google_refresh_token");
+      setStoredToken(accessToken);
+      setStoredRefreshToken(refreshToken);
+      api.me()
+        .then((user) => {
+          setSession(accessToken, user, refreshToken);
+          router.replace(routeForRole(user.role));
+        })
+        .catch((err: unknown) => {
+          setStoredToken(null);
+          setStoredRefreshToken(null);
+          setError(err instanceof Error ? err.message : "Could not complete Google sign-in.");
+        });
+      return;
+    }
+
+    const tok = params.get("google_pending_registration_token");
+    const verifiedEmail = params.get("google_email");
+    if (tok && verifiedEmail) {
+      setPendingToken(tok);
+      setGoogleEmail(verifiedEmail);
+      setFullName(params.get("google_name") || "");
+      setSelectedRole("CITIZEN");
+      setError(null);
+      setNotice(null);
+    }
+  }, [router, setSession]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("status") === "official-pending") {
+      setNotice("Your official-access request is pending approval. Sign in again after it is reviewed.");
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+  }, []);
+
+  // Load departments only when popup needs Department / Officer selection
+  useEffect(() => {
+    if (!pendingToken || selectedRole === "CITIZEN" || departments.length > 0) return;
+    let active = true;
+    api.registrationDepartments()
+      .then((items) => {
+        if (active) {
+          setDepartments(items);
+          setDepartmentId((cur) => cur || items[0]?.department_id || "");
+        }
+      })
+      .catch((err: unknown) => {
+        if (active) setError(err instanceof Error ? err.message : "Could not load departments.");
+      });
+    return () => {
+      active = false;
+    };
+  }, [pendingToken, selectedRole, departments.length]);
+
+  const handlePasswordLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setNotice(null);
+    setCanSwitchToCitizen(false);
+    setSubmitting(true);
+    try {
+      const res = await api.login(email.trim(), password);
+      if (adminMode && res.user.role !== "ADMIN") {
+        setError("Access restricted. This account does not have Admin privileges.");
+        return;
+      }
+      setSession(res.access_token, res.user, res.refresh_token);
+      router.push(routeForRole(res.user.role));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Invalid email or password.";
+      setError(msg);
+      if (
+        !adminMode &&
+        (msg.toLowerCase().includes("pending approval") ||
+          msg.toLowerCase().includes("rejected or disabled"))
+      ) {
+        setCanSwitchToCitizen(true);
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
+  const handleSwitchToCitizen = async () => {
+    setError(null);
+    setNotice(null);
+    setSubmitting(true);
+    try {
+      const res = await api.switchPendingToCitizen(email.trim(), password);
+      setCanSwitchToCitizen(false);
+      setSession(res.access_token, res.user, res.refresh_token);
+      router.push(routeForRole(res.user.role));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not switch account to Citizen.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleGoogleLogin = async () => {
+    setError(null);
+    setNotice(null);
+    setSubmitting(true);
+    try {
+      const response = await api.startGoogleAuth();
+      window.location.assign(response.authorization_url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not start Google sign-in.");
+      setSubmitting(false);
+    }
+  };
+
+  const handleCompleteOnboarding = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!pendingToken) {
+      setError("Registration session expired. Please continue with Google again.");
+      return;
+    }
     if (fullName.trim().length < 2) {
       setError("Please enter your full name.");
       return;
     }
-    if (mobile.length !== 10) {
+    if (!/^[6-9]\d{9}$/.test(mobile)) {
       setError("Please enter a valid 10-digit mobile number.");
       return;
     }
-    if (password.length < 8) {
+    if (selectedRole !== "CITIZEN" && !departmentId) {
+      setError("Please select your department.");
+      return;
+    }
+    if (regPassword.length < 8) {
       setError("Password must be at least 8 characters.");
       return;
     }
-    if (password !== confirmPassword) {
+    if (regPassword !== regConfirmPassword) {
       setError("Passwords do not match.");
       return;
     }
@@ -236,581 +253,566 @@ export function AuthPortal() {
 
     setSubmitting(true);
     try {
-      const res = await api.register({
+      const res = await api.completeGoogleRegistration({
+        pending_registration_token: pendingToken,
         full_name: fullName.trim(),
-        email: email.trim().toLowerCase(),
-        password,
-        preferred_language: lang,
+        role: selectedRole,
+        department_id: selectedRole !== "CITIZEN" ? departmentId : undefined,
+        phone_number: mobile,
+        preferred_language: "en",
+        password: regPassword,
+        confirm_password: regConfirmPassword,
       });
-      setSession(res.access_token, res.user);
-      router.push("/citizen");
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "Could not complete registration.";
-      if (message.toLowerCase().includes("already exists")) {
-        setError(
-          "This email is already registered! Please go back to Sign in and use your password."
+
+      if (res.pending_approval) {
+        setPendingToken(null);
+        setRegPassword("");
+        setRegConfirmPassword("");
+        setEmail(googleEmail);
+        setNotice(
+          res.message ||
+            "Your access request has been submitted. You can sign in once it is approved."
         );
-      } else {
-        setError(message);
+        return;
       }
+
+      setSession(res.access_token, res.user, res.refresh_token);
+      router.push(routeForRole(res.user.role));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not complete registration.");
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <div className="min-h-dvh w-full bg-[#f3efe8] lg:h-dvh lg:overflow-hidden">
-      <div className="grid min-h-dvh w-full grid-cols-1 lg:h-full lg:grid-cols-12">
-        {/* LEFT VISUAL PANEL (Desktop/Laptop full-height, clean single surface) */}
-        <aside className="hidden lg:col-span-5 lg:flex lg:h-full lg:p-3">
-          <div className="relative flex h-full w-full flex-col justify-between overflow-hidden rounded-[20px] bg-slate-900 p-6 xl:p-8">
-            <img
-              src="/images/auth-hero.jpg"
-              alt="SamadhanSetu civic landscape"
-              className="absolute inset-0 h-full w-full object-cover object-center"
-            />
-            <div
-              className="absolute inset-0"
-              style={{
-                background:
-                  portal === "citizen"
-                    ? "linear-gradient(180deg, rgba(15,23,42,0.38) 0%, rgba(15,23,42,0.12) 44%, rgba(15,23,42,0.86) 100%)"
-                    : "linear-gradient(180deg, rgba(15,23,42,0.52) 0%, rgba(15,23,42,0.28) 44%, rgba(15,23,42,0.92) 100%)",
-              }}
-            />
+    <div className="flex min-h-screen w-full flex-col bg-[#f3efe8] lg:h-screen lg:flex-row lg:overflow-hidden">
+      {/* LEFT VISUAL PANEL — clean responsive rounded card */}
+      <aside className="hidden lg:flex lg:w-[44%] xl:w-[42%] lg:shrink-0 lg:p-4 lg:pr-0">
+        <div className="relative h-full w-full overflow-hidden rounded-3xl bg-[#16202a] shadow-[0_20px_50px_-20px_rgba(15,23,42,0.35)]">
+          <img
+            src="/images/auth-hero.jpg"
+            alt="District civic landscape"
+            className="h-full w-full object-cover object-center"
+          />
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0b1220]/85 via-[#0b1220]/15 to-[#0b1220]/30" />
 
-            {/* Top Brand */}
-            <div className="relative z-10 flex items-center gap-2.5 text-white">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/15 backdrop-blur-md ring-1 ring-white/25">
-                <ShieldCheck className="h-5 w-5 text-white" />
+          {/* Top brand mark */}
+          <div className="absolute left-6 top-6 flex items-center gap-2.5 xl:left-7 xl:top-7">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/20 bg-white/10 text-white backdrop-blur-md">
+              <ShieldCheck className="h-4.5 w-4.5" />
+            </span>
+            <span className="text-[15px] font-semibold tracking-tight text-white">
+              SamadhanSetu
+            </span>
+          </div>
+
+          {/* Bottom minimal copy */}
+          <div className="absolute inset-x-6 bottom-6 xl:inset-x-7 xl:bottom-7">
+            <p className="text-xl font-semibold leading-snug tracking-tight text-white xl:text-2xl">
+              Public grievances,
+              <br />
+              resolved faster.
+            </p>
+            <p className="mt-1.5 max-w-[300px] text-[13px] leading-relaxed text-white/75">
+              Report local issues, track live progress, and stay updated in one place.
+            </p>
+            <div className="mt-3.5 flex flex-wrap gap-2">
+              <span className="rounded-full border border-white/15 bg-white/10 px-2.5 py-1 text-[11px] font-medium text-white/90 backdrop-blur-md">
+                Voice &amp; Photo Intake
               </span>
-              <div className="leading-tight">
-                <span className="block text-[15px] font-bold tracking-tight">SamadhanSetu</span>
-                <span className="block text-[10px] font-medium uppercase tracking-wider text-white/75">
-                  समाधान सेतु
-                </span>
-              </div>
-            </div>
-
-            {/* Bottom Carousel */}
-            <div className="relative z-10">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-[11px] font-medium text-white/95 backdrop-blur-md ring-1 ring-white/20">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                {activeSlide.badge}
+              <span className="rounded-full border border-white/15 bg-white/10 px-2.5 py-1 text-[11px] font-medium text-white/90 backdrop-blur-md">
+                Live Tracking
               </span>
-
-              <h2 className="mt-3 whitespace-pre-line text-2xl font-semibold leading-snug tracking-tight text-white xl:text-[28px]">
-                {activeSlide.headline}
-              </h2>
-              <p className="mt-2 max-w-xs text-xs leading-relaxed text-white/80 xl:text-sm">
-                {activeSlide.subtitle}
-              </p>
-
-              <div className="mt-5 flex items-center gap-2" role="tablist" aria-label="Highlights">
-                {slides.map((s, idx) => {
-                  const isActive = idx === slideIndex;
-                  return (
-                    <button
-                      suppressHydrationWarning
-                      key={s.badge}
-                      type="button"
-                      role="tab"
-                      aria-selected={isActive}
-                      aria-label={`Slide ${idx + 1}: ${s.badge}`}
-                      onClick={() => setSlideIndex(idx)}
-                      className={`h-1.5 rounded-full transition-all duration-300 ${
-                        isActive ? "w-8 bg-white" : "w-4 bg-white/40 hover:bg-white/65"
-                      }`}
-                    />
-                  );
-                })}
-              </div>
             </div>
           </div>
-        </aside>
+        </div>
+      </aside>
 
-        {/* RIGHT PURE WHITE FORM PANEL */}
-        <main className="flex min-h-dvh flex-col justify-center bg-[#f3efe8] px-5 py-4 sm:px-10 lg:col-span-7 lg:min-h-0 lg:h-full lg:overflow-hidden lg:px-12 lg:py-4 xl:px-16">
-          {/* Compact Mobile Header (shown only below lg) */}
-          <div className="mb-4 flex items-center gap-2 text-slate-900 lg:hidden">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#23211e] text-white">
+      {/* RIGHT PANEL — seamless on #f3efe8 background (no white box) */}
+      <main className="relative flex min-h-screen flex-1 flex-col justify-center bg-[#f3efe8] px-6 py-16 sm:px-10 lg:min-h-0 lg:h-full lg:px-14 lg:py-8 xl:px-20">
+        {/* Top-right Admin button */}
+        <div className="absolute right-5 top-5 z-10 sm:right-8 sm:top-6">
+          {adminMode ? (
+            <button
+              suppressHydrationWarning
+              type="button"
+              onClick={() => {
+                setAdminMode(false);
+                setError(null);
+                setNotice(null);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#d6cec0] bg-[#faf8f4] px-3.5 py-1.5 text-xs font-medium text-[#3b3732] transition hover:border-[#b9b0a1] hover:bg-white hover:text-[#161614]"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              User login
+            </button>
+          ) : (
+            <button
+              suppressHydrationWarning
+              type="button"
+              onClick={() => {
+                setAdminMode(true);
+                setError(null);
+                setNotice(null);
+                setPassword("");
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#d6cec0] bg-[#faf8f4] px-3.5 py-1.5 text-xs font-semibold text-[#292524] transition hover:border-[#b9b0a1] hover:bg-white hover:text-[#161614]"
+            >
+              <Lock className="h-3.5 w-3.5 text-[#6b655c]" />
+              Admin
+            </button>
+          )}
+        </div>
+
+        <div className="mx-auto w-full max-w-[390px]">
+          {/* Mobile brand mark */}
+          <div className="mb-7 flex items-center gap-2.5 lg:hidden">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#23211e] text-white">
               <ShieldCheck className="h-4 w-4" />
             </span>
-            <div className="leading-tight">
-              <span className="block text-sm font-bold tracking-tight">SamadhanSetu</span>
-              <span className="block text-[10px] text-slate-500">समाधान सेतु</span>
-            </div>
+            <span className="text-base font-bold tracking-tight text-[#161614]">
+              SamadhanSetu
+            </span>
           </div>
 
-          {/* Centered Form Content */}
-          <div className="mx-auto w-full max-w-[420px] py-2 lg:py-0">
-            {/* Compact Role Toggle */}
-            <div
-              className="mb-5 grid grid-cols-2 gap-1 rounded-xl border border-[#e0d9cc] bg-[#e9e3d8] p-1"
-              role="tablist"
-              aria-label="Account portal selector"
-            >
+          {adminMode ? (
+            <div>
+              <div className="mb-3 inline-flex items-center gap-1.5 rounded-full bg-[#e8e1d5] px-3 py-1 text-[11px] font-semibold text-[#3f3b36]">
+                <Lock className="h-3 w-3" />
+                Restricted Admin Access
+              </div>
+
+              <h1 className="text-[28px] font-bold tracking-tight text-[#161614]">
+                Admin Sign In
+              </h1>
+              <p className="mt-1.5 text-sm text-[#6b655c]">
+                Sign in with your administrator email and password.
+              </p>
+
+              {error && (
+                <div className="mt-5 rounded-xl border border-rose-200 bg-rose-50/90 px-3.5 py-2.5 text-xs leading-relaxed text-rose-800">
+                  <div className="flex items-start gap-2">
+                    <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600" />
+                    <span>{error}</span>
+                  </div>
+                  {canSwitchToCitizen && (
+                    <button
+                      suppressHydrationWarning
+                      type="button"
+                      disabled={submitting}
+                      onClick={handleSwitchToCitizen}
+                      className="mt-2.5 inline-flex items-center rounded-lg border border-[#23211e]/20 bg-white px-3 py-1.5 text-[11px] font-semibold text-[#23211e] transition hover:bg-[#faf8f4] disabled:opacity-60"
+                    >
+                      Cancel request &amp; continue as Citizen
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <form onSubmit={handlePasswordLogin} className="mt-6 space-y-4">
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-[#3f3b36]">
+                    Email
+                  </label>
+                  <input
+                    suppressHydrationWarning
+                    type="email"
+                    required
+                    autoComplete="email"
+                    placeholder="admin@example.com"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className={ORG_INPUT_BASE}
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-[#3f3b36]">
+                    Password
+                  </label>
+                  <div className="relative">
+                    <input
+                      suppressHydrationWarning
+                      type={showPassword ? "text" : "password"}
+                      required
+                      autoComplete="current-password"
+                      placeholder="Enter password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      className={`${ORG_INPUT_BASE} pr-10`}
+                    />
+                    <button
+                      suppressHydrationWarning
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? "Hide password" : "Show password"}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                    >
+                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  suppressHydrationWarning
+                  type="submit"
+                  disabled={submitting}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800 active:scale-[0.99] disabled:opacity-60"
+                >
+                  {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+                  {submitting ? "Verifying..." : "Sign in"}
+                </button>
+              </form>
+            </div>
+          ) : (
+            <div>
+              <h1 className="text-[28px] font-bold tracking-tight text-[#161614] sm:text-[32px]">
+                Welcome back
+              </h1>
+              <p className="mt-1.5 text-sm text-[#6b655c]">
+                Sign in with your email or continue with Google.
+              </p>
+
+              {notice && (
+                <div className="mt-5 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/90 px-3.5 py-2.5 text-xs leading-relaxed text-amber-950">
+                  <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>{notice}</span>
+                </div>
+              )}
+
+              {error && (
+                <div className="mt-5 rounded-xl border border-rose-200 bg-rose-50/90 px-3.5 py-2.5 text-xs leading-relaxed text-rose-800">
+                  <div className="flex items-start gap-2">
+                    <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600" />
+                    <span>{error}</span>
+                  </div>
+                  {canSwitchToCitizen && (
+                    <button
+                      suppressHydrationWarning
+                      type="button"
+                      disabled={submitting}
+                      onClick={handleSwitchToCitizen}
+                      className="mt-2.5 inline-flex items-center rounded-lg border border-[#23211e]/20 bg-white px-3 py-1.5 text-[11px] font-semibold text-[#23211e] transition hover:bg-[#faf8f4] disabled:opacity-60"
+                    >
+                      Cancel request &amp; continue as Citizen
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <form onSubmit={handlePasswordLogin} className="mt-6 space-y-4">
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-[#3f3b36]">
+                    Email
+                  </label>
+                  <input
+                    suppressHydrationWarning
+                    type="email"
+                    required
+                    autoComplete="email"
+                    placeholder="you@example.com"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className={INPUT_BASE}
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-[#3f3b36]">
+                    Password
+                  </label>
+                  <div className="relative">
+                    <input
+                      suppressHydrationWarning
+                      type={showPassword ? "text" : "password"}
+                      required
+                      autoComplete="current-password"
+                      placeholder="Enter your password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      className={`${INPUT_BASE} pr-10`}
+                    />
+                    <button
+                      suppressHydrationWarning
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? "Hide password" : "Show password"}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-[#9a9387] hover:text-[#3f3b36]"
+                    >
+                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  suppressHydrationWarning
+                  type="submit"
+                  disabled={submitting}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#23211e] py-2.5 text-sm font-semibold text-white transition-all hover:bg-[#3a3631] active:scale-[0.99] disabled:opacity-60"
+                >
+                  {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+                  {submitting ? "Signing in..." : "Sign in"}
+                </button>
+              </form>
+
+              <div className="my-5 flex items-center gap-3">
+                <div className="h-px flex-1 bg-[#ded6c8]" />
+                <span className="text-[11px] font-medium uppercase tracking-wider text-[#9a9387]">
+                  Or
+                </span>
+                <div className="h-px flex-1 bg-[#ded6c8]" />
+              </div>
+
               <button
                 suppressHydrationWarning
                 type="button"
-                role="tab"
-                aria-selected={portal === "citizen"}
-                onClick={() => handlePortalSwitch("citizen")}
-                className={`flex items-center justify-center gap-2 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all sm:text-[13px] ${
-                  portal === "citizen"
-                    ? "bg-white text-slate-900 shadow-sm ring-1 ring-slate-200/70"
-                    : "text-slate-500 hover:text-slate-800"
-                }`}
+                onClick={handleGoogleLogin}
+                disabled={submitting}
+                className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-[#d6cec0] bg-[#faf8f4] py-2.5 text-sm font-medium text-[#292524] transition-all hover:border-[#cf6d39]/60 hover:bg-white active:scale-[0.99] disabled:opacity-60"
               >
-                <User className="h-3.5 w-3.5" />
-                Citizen
+                {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <GoogleIcon />}
+                Continue with Google
               </button>
+
+              <p className="mt-5 text-center text-xs text-[#8a8275]">
+                New here? Continue with Google to set up your account.
+              </p>
+            </div>
+          )}
+        </div>
+      </main>
+
+      {/* FIRST-TIME GOOGLE USER ROLE & REGISTRATION POPUP */}
+      {pendingToken && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm">
+          <div className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-2xl border border-[#e0d9cc] bg-[#faf8f4] p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="text-lg font-bold text-[#161614]">Choose your role</h2>
+                <div className="mt-1.5 inline-flex max-w-full items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-800">
+                  <MailCheck className="h-3 w-3 shrink-0 text-emerald-600" />
+                  <span className="truncate">{googleEmail}</span>
+                </div>
+              </div>
               <button
                 suppressHydrationWarning
                 type="button"
-                role="tab"
-                aria-selected={portal === "organization"}
-                onClick={() => handlePortalSwitch("organization")}
-                className={`flex items-center justify-center gap-2 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all sm:text-[13px] ${
-                  portal === "organization"
-                    ? "bg-white text-slate-900 shadow-sm ring-1 ring-slate-200/70"
-                    : "text-slate-500 hover:text-slate-800"
-                }`}
+                onClick={() => {
+                  setPendingToken(null);
+                  setError(null);
+                  setNotice("Setup incomplete. Click Continue with Google anytime to finish your account.");
+                }}
+                aria-label="Close"
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-200/60 hover:text-slate-700"
               >
-                <Building2 className="h-3.5 w-3.5" />
-                Organization / Admin
+                <X className="h-4 w-4" />
               </button>
             </div>
 
+            {/* Circular Role Picker (Citizen default, Department, Officer — NO Admin) */}
+            <div className="mt-5 grid grid-cols-3 gap-3">
+              {([
+                { key: "CITIZEN", label: "Citizen", Icon: User },
+                { key: "DEPARTMENT", label: "Department", Icon: Building2 },
+                { key: "OFFICER", label: "Officer", Icon: ShieldCheck },
+              ] as const).map(({ key, label, Icon }) => {
+                const active = selectedRole === key;
+                return (
+                  <button
+                    suppressHydrationWarning
+                    key={key}
+                    type="button"
+                    onClick={() => {
+                      setSelectedRole(key);
+                      setError(null);
+                    }}
+                    className="group flex flex-col items-center gap-2 focus:outline-none"
+                  >
+                    <span
+                      className={`flex h-14 w-14 items-center justify-center rounded-full border-2 transition-all ${
+                        active
+                          ? "border-[#cf6d39] bg-[#cf6d39] text-white shadow-md scale-105"
+                          : "border-[#d6cfc2] bg-white text-[#57534e] group-hover:border-[#cf6d39]/60"
+                      }`}
+                    >
+                      <Icon className="h-6 w-6" />
+                    </span>
+                    <span
+                      className={`text-xs font-semibold ${
+                        active ? "text-[#161614]" : "text-[#78716c]"
+                      }`}
+                    >
+                      {label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {selectedRole !== "CITIZEN" && (
+              <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-900">
+                {selectedRole === "DEPARTMENT"
+                  ? "Department accounts require Admin approval before login."
+                  : "Officer accounts require Department approval before login."}
+              </p>
+            )}
+
             {error && (
-              <div className="mb-3.5 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs leading-relaxed text-rose-800">
+              <div className="mt-3 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
                 <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600" />
                 <span>{error}</span>
               </div>
             )}
 
-            {/* ========== CITIZEN: SIGN IN (NO CREATE ACCOUNT LINK) ========== */}
-            {portal === "citizen" && citizenStep === "login" && (
-              <div>
-                <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-[26px]">
-                  Sign in to SamadhanSetu
-                </h1>
-                <p className="mt-1 text-sm text-slate-500">
-                  Use your registered email &amp; password, or continue with Google.
-                </p>
-
-                <form onSubmit={handleCitizenLogin} className="mt-5 space-y-3">
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">Email</label>
+            <form onSubmit={handleCompleteOnboarding} className="mt-4 space-y-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">Full name</label>
+                  <input
+                    suppressHydrationWarning
+                    type="text"
+                    required
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="Your name"
+                    className={INPUT_BASE}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">Mobile number</label>
+                  <div className="flex items-center overflow-hidden rounded-xl border border-[#ddd6ca] bg-[#faf8f4] focus-within:border-[#cf6d39] focus-within:bg-white focus-within:ring-4 focus-within:ring-[#cf6d39]/10">
+                    <span className="border-r border-[#e0d9cc] bg-[#f0ebe2] px-2.5 py-2.5 text-xs font-medium text-slate-600">
+                      +91
+                    </span>
                     <input
                       suppressHydrationWarning
-                      type="email"
+                      type="tel"
                       required
-                      autoComplete="email"
-                      placeholder="you@example.com"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      className={INPUT_BASE}
+                      inputMode="numeric"
+                      placeholder="9876543210"
+                      value={mobile}
+                      onChange={(e) => setMobile(normalizeMobile(e.target.value))}
+                      className="w-full bg-transparent px-2.5 py-2.5 text-sm text-[#161614] focus:outline-none"
                     />
                   </div>
-
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">
-                      Password
-                    </label>
-                    <div className="relative">
-                      <input
-                        suppressHydrationWarning
-                        type={showPassword ? "text" : "password"}
-                        required
-                        autoComplete="current-password"
-                        placeholder="Enter your password"
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        className={`${INPUT_BASE} pr-10`}
-                      />
-                      <button
-                        suppressHydrationWarning
-                        type="button"
-                        onClick={() => setShowPassword((prev) => !prev)}
-                        aria-label={showPassword ? "Hide password" : "Show password"}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
-                      >
-                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                      </button>
-                    </div>
-                  </div>
-
-                  <button
-                    suppressHydrationWarning
-                    type="submit"
-                    disabled={submitting}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#23211e] py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-[#3a3631] active:scale-[0.99] disabled:opacity-60"
-                  >
-                    {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-                    {submitting ? "Signing in..." : "Sign in"}
-                  </button>
-                </form>
-
-                <div className="my-4 flex items-center gap-3">
-                  <div className="h-px flex-1 bg-slate-200" />
-                  <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
-                    Or continue with
-                  </span>
-                  <div className="h-px flex-1 bg-slate-200" />
                 </div>
-
-                <button
-                  suppressHydrationWarning
-                  type="button"
-                  onClick={() => handleStepSwitch("google-email")}
-                  className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-[#ddd6ca] bg-[#faf8f4] py-2.5 text-sm font-medium text-[#292524] shadow-sm transition-all hover:border-[#cf6d39]/50 hover:bg-white active:scale-[0.99]"
-                >
-                  <GoogleIcon />
-                  Continue with Google
-                </button>
-                <p className="mt-2.5 text-center text-[11px] text-slate-400">
-                  First time here? Sign in with Google to set up your profile &amp; password.
-                </p>
               </div>
-            )}
 
-            {/* ========== CITIZEN: GOOGLE EMAIL CONFIRMATION (STEP 1) ========== */}
-            {portal === "citizen" && citizenStep === "google-email" && (
-              <div>
-                <button
-                  suppressHydrationWarning
-                  type="button"
-                  onClick={() => handleStepSwitch("login")}
-                  className="mb-3 inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-800"
-                >
-                  <ArrowLeft className="h-3.5 w-3.5" />
-                  Back to sign in
-                </button>
-
-                <div className="flex items-center gap-2.5">
-                  <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-slate-50">
-                    <GoogleIcon className="h-5 w-5" />
-                  </span>
-                  <div>
-                    <h1 className="text-xl font-bold tracking-tight text-slate-900">
-                      Confirm your Google email
-                    </h1>
-                    <p className="text-xs text-slate-500">Step 1 of 2 Â· New citizen onboarding</p>
-                  </div>
+              {selectedRole !== "CITIZEN" && (
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">Department</label>
+                  <select
+                    suppressHydrationWarning
+                    required
+                    value={departmentId}
+                    onChange={(e) => setDepartmentId(e.target.value)}
+                    className={INPUT_BASE}
+                  >
+                    <option value="">Select department</option>
+                    {departments.map((d) => (
+                      <option key={d.department_id} value={d.department_id}>
+                        {d.department_name} ({d.department_id})
+                      </option>
+                    ))}
+                  </select>
                 </div>
+              )}
 
-                <div className="mt-4 rounded-xl border border-amber-200/80 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-900">
-                  Live Google OAuth verification requires{" "}
-                  <code className="rounded bg-amber-100 px-1 font-medium">/auth/google</code> on the
-                  backend. Confirm your email below to finish onboarding and create your login
-                  password.
-                </div>
-
-                <form onSubmit={handleConfirmGoogleEmail} className="mt-4 space-y-3">
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">
-                      Google email address <span className="text-rose-500">*</span>
-                    </label>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">Create password</label>
+                  <div className="relative">
                     <input
                       suppressHydrationWarning
-                      type="email"
+                      type={showRegPassword ? "text" : "password"}
                       required
-                      autoComplete="email"
-                      placeholder="yourname@gmail.com"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      className={INPUT_BASE}
+                      minLength={8}
+                      autoComplete="new-password"
+                      placeholder="Min. 8 chars"
+                      value={regPassword}
+                      onChange={(e) => setRegPassword(e.target.value)}
+                      className={`${INPUT_BASE} pr-9`}
                     />
-                  </div>
-
-                  <button
-                    suppressHydrationWarning
-                    type="submit"
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#23211e] py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-[#3a3631] active:scale-[0.99]"
-                  >
-                    Continue
-                    <ArrowRight className="h-4 w-4" />
-                  </button>
-                </form>
-              </div>
-            )}
-
-            {/* ========== CITIZEN: PROFILE & PASSWORD SETUP (STEP 2) ========== */}
-            {portal === "citizen" && citizenStep === "complete-profile" && (
-              <div>
-                <button
-                  suppressHydrationWarning
-                  type="button"
-                  onClick={() => handleStepSwitch("google-email")}
-                  className="mb-2.5 inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-800"
-                >
-                  <ArrowLeft className="h-3.5 w-3.5" />
-                  Change email
-                </button>
-
-                <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
-                  Complete your details
-                </h1>
-
-                {/* Confirmed Email Chip */}
-                <div className="mt-2 inline-flex max-w-full items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-800">
-                  <MailCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                  <span className="truncate">{email}</span>
-                </div>
-
-                <form onSubmit={handleCompleteProfile} className="mt-4 space-y-2.5">
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                    <div>
-                      <label className="mb-1 block text-xs font-medium text-slate-700">
-                        Full name <span className="text-rose-500">*</span>
-                      </label>
-                      <input
-                        suppressHydrationWarning
-                        type="text"
-                        required
-                        autoComplete="name"
-                        placeholder="Aarav Deshmukh"
-                        value={fullName}
-                        onChange={(e) => setFullName(e.target.value)}
-                        className={INPUT_BASE}
-                      />
-                    </div>
-
-                    <div>
-                      <label className="mb-1 block text-xs font-medium text-slate-700">
-                        Mobile number <span className="text-rose-500">*</span>
-                      </label>
-                      <div className="flex items-center overflow-hidden rounded-xl border border-[#ddd6ca] bg-[#faf8f4] transition-all focus-within:border-[#cf6d39] focus-within:bg-white focus-within:ring-4 focus-within:ring-[#cf6d39]/10">
-                        <span className="select-none border-r border-slate-200 bg-slate-100/80 px-2.5 py-2 text-xs font-medium text-slate-600">
-                          +91
-                        </span>
-                        <input
-                          suppressHydrationWarning
-                          type="tel"
-                          required
-                          inputMode="numeric"
-                          placeholder="9876543210"
-                          value={mobile}
-                          onChange={(e) => setMobile(normalizeMobile(e.target.value))}
-                          className="w-full bg-transparent px-2.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
-                        />
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                    <div>
-                      <label className="mb-1 block text-xs font-medium text-slate-700">
-                        Gender <span className="text-rose-500">*</span>
-                      </label>
-                      <select
-                        suppressHydrationWarning
-                        value={gender}
-                        onChange={(e) => setGender(e.target.value as GenderOption)}
-                        className={INPUT_BASE}
-                      >
-                        <option value="female">Female</option>
-                        <option value="male">Male</option>
-                        <option value="other">Other</option>
-                        <option value="prefer_not_to_say">Prefer not to say</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="mb-1 block text-xs font-medium text-slate-700">
-                        Language
-                      </label>
-                      <select
-                        suppressHydrationWarning
-                        value={lang}
-                        onChange={(e) => setLang(e.target.value as LanguageOption)}
-                        className={INPUT_BASE}
-                      >
-                        <option value="mr">मराठी (Marathi)</option>
-                        <option value="hi">हिन्दी (Hindi)</option>
-                        <option value="en">English</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                    <div>
-                      <label className="mb-1 block text-xs font-medium text-slate-700">
-                        Create password <span className="text-rose-500">*</span>
-                      </label>
-                      <div className="relative">
-                        <input
-                          suppressHydrationWarning
-                          type={showPassword ? "text" : "password"}
-                          required
-                          minLength={8}
-                          autoComplete="new-password"
-                          placeholder="Min. 8 chars"
-                          value={password}
-                          onChange={(e) => setPassword(e.target.value)}
-                          className={`${INPUT_BASE} pr-9`}
-                        />
-                        <button
-                          suppressHydrationWarning
-                          type="button"
-                          onClick={() => setShowPassword((prev) => !prev)}
-                          aria-label={showPassword ? "Hide password" : "Show password"}
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
-                        >
-                          {showPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                        </button>
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="mb-1 block text-xs font-medium text-slate-700">
-                        Confirm password <span className="text-rose-500">*</span>
-                      </label>
-                      <input
-                        suppressHydrationWarning
-                        type={showPassword ? "text" : "password"}
-                        required
-                        minLength={8}
-                        autoComplete="new-password"
-                        placeholder="Re-enter password"
-                        value={confirmPassword}
-                        onChange={(e) => setConfirmPassword(e.target.value)}
-                        className={INPUT_BASE}
-                      />
-                    </div>
-                  </div>
-                  <p className="text-[11px] text-slate-400">
-                    Next time you can sign in directly with this email &amp; password.
-                  </p>
-
-                  <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-600 select-none">
-                    <span
-                      className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
-                        agreedTerms
-                          ? "border-[#cf6d39] bg-[#23211e] text-white"
-                          : "border-slate-300 bg-white"
-                      }`}
+                    <button
+                      suppressHydrationWarning
+                      type="button"
+                      onClick={() => setShowRegPassword((prev) => !prev)}
+                      aria-label={showRegPassword ? "Hide password" : "Show password"}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
                     >
-                      <input
-                        suppressHydrationWarning
-                        type="checkbox"
-                        checked={agreedTerms}
-                        onChange={(e) => setAgreedTerms(e.target.checked)}
-                        className="sr-only"
-                      />
-                      {agreedTerms && <Check className="h-3 w-3 stroke-[3]" />}
-                    </span>
-                    <span>
-                      I agree to the{" "}
-                      <button
-                        suppressHydrationWarning
-                        type="button"
-                        onClick={() => setShowTermsModal(true)}
-                        className="font-semibold text-[#b95c2b] hover:underline"
-                      >
-                        Terms &amp; Conditions
-                      </button>
-                    </span>
-                  </label>
-
-                  <button
-                    suppressHydrationWarning
-                    type="submit"
-                    disabled={submitting}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#23211e] py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-[#3a3631] active:scale-[0.99] disabled:opacity-60"
-                  >
-                    {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-                    {submitting ? "Setting up account..." : "Save & Continue"}
-                  </button>
-                </form>
-              </div>
-            )}
-
-            {/* ========== ORGANIZATION / ADMIN LOGIN ========== */}
-            {portal === "organization" && (
-              <div>
-                <div className="mb-2.5 inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-700">
-                  <Lock className="h-3 w-3 text-slate-600" />
-                  Restricted Official Portal
+                      {showRegPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                    </button>
+                  </div>
                 </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">Confirm password</label>
+                  <input
+                    suppressHydrationWarning
+                    type={showRegPassword ? "text" : "password"}
+                    required
+                    minLength={8}
+                    autoComplete="new-password"
+                    placeholder="Re-enter password"
+                    value={regConfirmPassword}
+                    onChange={(e) => setRegConfirmPassword(e.target.value)}
+                    className={INPUT_BASE}
+                  />
+                </div>
+              </div>
 
-                <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-[26px]">
-                  Organization login
-                </h1>
-                <p className="mt-1 text-sm text-slate-500">
-                  Authorized department officers and district administrators only.
-                </p>
-
-                <form onSubmit={handleOrganizationLogin} className="mt-5 space-y-3">
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">
-                      Official email
-                    </label>
-                    <input
-                      suppressHydrationWarning
-                      type="email"
-                      required
-                      autoComplete="email"
-                      placeholder="officer@district.gov.in"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      className={ORG_INPUT_BASE}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">
-                      Password
-                    </label>
-                    <div className="relative">
-                      <input
-                        suppressHydrationWarning
-                        type={showPassword ? "text" : "password"}
-                        required
-                        autoComplete="current-password"
-                        placeholder="Enter your official password"
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        className={`${ORG_INPUT_BASE} pr-10`}
-                      />
-                      <button
-                        suppressHydrationWarning
-                        type="button"
-                        onClick={() => setShowPassword((prev) => !prev)}
-                        aria-label={showPassword ? "Hide password" : "Show password"}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
-                      >
-                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                      </button>
-                    </div>
-                  </div>
-
+              <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-600 select-none">
+                <span
+                  className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
+                    agreedTerms
+                      ? "border-[#cf6d39] bg-[#23211e] text-white"
+                      : "border-slate-300 bg-white"
+                  }`}
+                >
+                  <input
+                    suppressHydrationWarning
+                    type="checkbox"
+                    checked={agreedTerms}
+                    onChange={(e) => setAgreedTerms(e.target.checked)}
+                    className="sr-only"
+                  />
+                  {agreedTerms && <Check className="h-3 w-3 stroke-[3]" />}
+                </span>
+                <span>
+                  I agree to the{" "}
                   <button
                     suppressHydrationWarning
-                    type="submit"
-                    disabled={submitting}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-slate-800 active:scale-[0.99] disabled:opacity-60"
+                    type="button"
+                    onClick={() => setShowTermsModal(true)}
+                    className="font-semibold text-[#b95c2b] hover:underline"
                   >
-                    {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-                    {submitting ? "Verifying access..." : "Sign in to Console"}
+                    Terms &amp; Conditions
                   </button>
-                </form>
+                </span>
+              </label>
 
-                <p className="mt-4 rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs leading-relaxed text-slate-500">
-                  Public registration is disabled for official accounts. Contact your district
-                  administrator if you need access credentials.
-                </p>
-              </div>
-            )}
+              <button
+                suppressHydrationWarning
+                type="submit"
+                disabled={submitting}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#23211e] py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#3a3631] disabled:opacity-60"
+              >
+                {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+                {submitting
+                  ? "Submitting..."
+                  : selectedRole === "CITIZEN"
+                    ? "Complete Registration & Continue"
+                    : `Submit ${selectedRole === "DEPARTMENT" ? "Department" : "Officer"} Request`}
+              </button>
+            </form>
           </div>
-        </main>
-      </div>
+        </div>
+      )}
 
-      {/* Terms & Conditions Modal */}
+      {/* Terms Modal */}
       {showTermsModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/40 p-4 backdrop-blur-sm"
           onClick={() => setShowTermsModal(false)}
         >
           <div
@@ -829,9 +831,9 @@ export function AuthPortal() {
               </button>
             </div>
             <ul className="mt-4 space-y-2.5 text-sm leading-relaxed text-slate-600">
-              <li>â€¢ Your contact details are used solely for grievance status updates and follow-ups.</li>
-              <li>â€¢ Sensitive complaints keep reporter identity hidden on public tracking views.</li>
-              <li>â€¢ Submitting knowingly false complaints may lead to account restriction.</li>
+              <li>• Your contact details are used solely for grievance status updates and follow-ups.</li>
+              <li>• Sensitive complaints keep reporter identity hidden on public tracking views.</li>
+              <li>• Submitting knowingly false complaints may lead to account restriction.</li>
             </ul>
             <button
               suppressHydrationWarning

@@ -144,14 +144,6 @@ def register_official(session: Session, req: OfficialRegisterRequest) -> Officia
             status_code=status.HTTP_409_CONFLICT,
             detail="An account with this email already exists.",
         )
-    if req.phone_number and session.scalar(
-        select(User.id).where(User.phone_number == req.phone_number)
-    ) is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Mobile number already registered.",
-        )
-
     department = session.get(Department, req.department_id.strip().upper())
     if department is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Selected department was not found.")

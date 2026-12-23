@@ -177,8 +177,8 @@ def test_google_official_pending_then_switch_to_citizen(client, db_session_facto
     assert blocked.status_code == 403
     assert "pending approval" in blocked.json()["detail"].lower()
 
-    # Duplicate phone rejected on register-official even with formatting
-    dup = client.post(
+    # Shared, unverified phone numbers are allowed and normalized consistently.
+    shared_phone = client.post(
         "/api/v1/auth/register-official",
         json={
             "email": "another.applicant@example.com",
@@ -189,7 +189,12 @@ def test_google_official_pending_then_switch_to_citizen(client, db_session_facto
             "department_id": "D001",
         },
     )
-    assert dup.status_code == 409
+    assert shared_phone.status_code == 201
+    from database.schema import User
+
+    with db_session_factory() as session:
+        another_user = session.query(User).filter_by(email="another.applicant@example.com").one()
+        assert another_user.phone_number == "9811122233"
 
     # Applicant switches back to Citizen and logs in immediately
     switched = client.post(

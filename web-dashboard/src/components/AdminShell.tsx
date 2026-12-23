@@ -9,6 +9,7 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  MessageSquarePlus,
   Network,
   PanelLeftClose,
   PanelLeftOpen,
@@ -25,6 +26,8 @@ interface NavItem {
   icon: React.ComponentType<{ className?: string }>;
   matchPrefix?: boolean;
   adminOnly?: boolean;
+  departmentOnly?: boolean;
+  citizenWorkspaceOnly?: boolean;
 }
 
 const NAV_ITEMS: NavItem[] = [
@@ -33,6 +36,9 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/admin/graph", label: "Incident Graph", icon: Network, adminOnly: true },
   { href: "/admin/policies", label: "Policies", icon: ShieldCheck, adminOnly: true },
   { href: "/admin/audit", label: "AI Audit", icon: Activity, adminOnly: true },
+  { href: "/admin/access", label: "Access Requests", icon: ShieldCheck, adminOnly: true },
+  { href: "/department", label: "Department Home", icon: LayoutDashboard, departmentOnly: true },
+  { href: "/citizen", label: "Citizen Workspace", icon: MessageSquarePlus, citizenWorkspaceOnly: true },
 ];
 
 function getInitials(name: string): string {
@@ -107,9 +113,11 @@ export function AdminShell({
               const dest =
                 user.role === "ADMIN"
                   ? "/admin"
-                  : user.role === "OFFICER"
-                    ? "/officer/queue"
-                    : "/citizen";
+                  : user.role === "DEPARTMENT"
+                    ? "/department"
+                    : user.role === "OFFICER"
+                      ? "/officer/queue"
+                      : "/citizen";
               router.push(dest);
             }}
             className="mt-4 rounded-[10px] bg-[#23211e] px-5 py-2 text-sm font-semibold text-white"
@@ -121,7 +129,15 @@ export function AdminShell({
     );
   }
 
-  const visibleItems = NAV_ITEMS.filter((item) => !item.adminOnly || user.role === "ADMIN");
+  const visibleItems = NAV_ITEMS.filter(
+    (item) =>
+      (!item.adminOnly || user.role === "ADMIN") &&
+      (!item.departmentOnly || user.role === "DEPARTMENT") &&
+      (!item.citizenWorkspaceOnly || user.role !== "CITIZEN") &&
+      (!item.adminOnly && !item.departmentOnly && !item.citizenWorkspaceOnly
+        ? user.role === "OFFICER" || user.role === "ADMIN"
+        : true)
+  );
 
   const renderSidebar = (isMobile = false) => {
     const collapsed = !isMobile && sidebarCollapsed;

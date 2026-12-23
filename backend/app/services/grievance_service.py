@@ -96,10 +96,10 @@ def _to_summary(grv: Grievance, citizen_name: str | None = None) -> GrievanceSum
 def _assert_can_view_grievance(grv: Grievance, actor: AuthenticatedUser) -> None:
     if actor.role == "ADMIN":
         return
-    if actor.role == "CITIZEN":
-        if grv.citizen_id != actor.id:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cannot access another citizen's grievance.")
+    if grv.citizen_id == actor.id:
         return
+    if actor.role == "CITIZEN":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cannot access another citizen's grievance.")
     if actor.role == "OFFICER":
         if actor.department_id not in {grv.department_id, "D020"}:
             raise HTTPException(
@@ -156,6 +156,7 @@ def _assign_department_officer(session: Session, grv: Grievance) -> None:
             User.role == "OFFICER",
             User.account_status == "APPROVED",
             User.department_id == grv.department_id,
+            User.id != grv.citizen_id,
         )
         .order_by(func.coalesce(active_counts.c.active_count, 0), User.created_at, User.id)
         .limit(1)
@@ -987,9 +988,10 @@ def list_grievances(
     sensitive: bool | None = None,
     limit: int = 50,
     offset: int = 0,
+    mine_only: bool = False,
 ) -> list[GrievanceSummaryItem]:
     stmt = select(Grievance, User.full_name).outerjoin(User, Grievance.citizen_id == User.id)
-    if actor.role == "CITIZEN":
+    if mine_only or actor.role == "CITIZEN":
         stmt = stmt.where(Grievance.citizen_id == actor.id)
     elif actor.role == "DEPARTMENT":
         stmt = stmt.where(Grievance.department_id == actor.department_id)

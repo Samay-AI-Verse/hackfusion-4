@@ -498,11 +498,6 @@ def complete_google_registration(
     email = pending.provider_email.lower()
     if session.scalar(select(User.id).where(User.email == email)) is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email already registered.")
-    if req.phone_number and session.scalar(
-        select(User.id).where(User.phone_number == req.phone_number)
-    ) is not None:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Mobile number already registered.")
-
     # Admin can NEVER be created via Google OAuth (strictly enforced by schema & server).
     selected_role = req.role
     dept_id: str | None = None
