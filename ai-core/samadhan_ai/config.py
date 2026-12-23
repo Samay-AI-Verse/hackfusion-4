@@ -31,6 +31,10 @@ class AICoreSettings(BaseSettings):
 
     # Configurable, uncalibrated initial evaluation thresholds (tuned during Day 4 eval)
     ai_confidence_threshold: float = 0.80
+    # Only digital/advisory/coordination categories may be auto-resolved by AI_SYSTEM;
+    # physical field complaints (roads, water, drainage, electricity) auto-route to 'In Progress'
+    # with a dispatched work-order so an officer verifies ground resolution.
+    auto_close_categories: tuple[str, ...] = ("C013", "C014", "C019", "C022", "C028")
     rag_min_similarity: float = 0.75
     rag_top_k: int = 5
     duplicate_similarity_threshold: float = 0.85

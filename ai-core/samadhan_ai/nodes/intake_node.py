@@ -69,6 +69,19 @@ class _GroqIssueItem(BaseModel):
     duration_text: str | None = None
 
 
+class _GroqLocalityCheck(BaseModel):
+    """Focused fallback extractor used only when the main turn omits locality after asking for it."""
+
+    is_specific_place: bool = Field(
+        default=False,
+        description="True ONLY if the message names an actual street, road, colony, nagar, ward, market, chowk, village, or landmark; False for greetings/yes/no/fillers like 'ha', 'yes', 'nahi', 'ok'.",
+    )
+    locality: str | None = Field(
+        default=None,
+        description="Extracted clean locality/area name WITHOUT the taluka/city name (e.g. 'aamba nager bk nanded' -> 'Aamba Nagar BK'). Null if no specific place is named.",
+    )
+
+
 class _GroqIntakePayload(BaseModel):
     """Groq-friendly nullable structured extraction schema (prevents strict JSON schema 400 errors)."""
 
@@ -86,9 +99,18 @@ class _GroqIntakePayload(BaseModel):
     issue_description: str | None = None
     broad_location_district: str | None = None
     broad_location_taluka: str | None = None
-    broad_location_locality: str | None = None
-    is_specific_locality: bool | None = None
-    citizen_provided_location: str | None = None
+    broad_location_locality: str | None = Field(
+        default=None,
+        description="Specific street, road, colony, nagar, ward, market, village (bk/kh), or landmark WITHOUT the taluka name. Example: from 'aamba nager bk nanded' extract 'Aamba Nagar BK'. Never return null when the user named a locality alongside the taluka.",
+    )
+    is_specific_locality: bool | None = Field(
+        default=None,
+        description="True when citizen gave ANY neighborhood/nagar/colony/road/ward/landmark name (even with typos or alongside the taluka). False only for city/taluka-only or generic phrases like 'my street'.",
+    )
+    citizen_provided_location: str | None = Field(
+        default=None,
+        description="Full location phrase as stated by the citizen (preserving locality + taluka when both are given).",
+    )
     duration_text: str | None = None
     is_concrete_duration: bool | None = None
     affected_scope: str | None = None
@@ -674,6 +696,7 @@ class IntakeAgent:
 
                 # Only accept locality explicitly extracted by the LLM (never dump raw chat replies like "ha"/"yes" into locality!).
                 already_asked_locality = "broad_location_locality" in slot_state.missing_required_now
+                locality_rescued = False
                 llm_locality = (
                     None
                     if (parsed.is_specific_locality is False and not already_asked_locality)
@@ -695,7 +718,60 @@ class IntakeAgent:
                         taluka=preserved_taluka,
                         valid_talukas=valid_talukas,
                     )
-                if (parsed.is_specific_locality is False and not already_asked_locality) or (
+                if not llm_locality and already_asked_locality and raw_text.strip():
+                    import re as _re
+
+                    stripped_candidate = raw_text.strip()
+                    if preserved_taluka and preserved_taluka != "Unspecified":
+                        stripped_candidate = _re.sub(
+                            rf"\b{_re.escape(preserved_taluka)}\b",
+                            "",
+                            stripped_candidate,
+                            flags=_re.IGNORECASE,
+                        ).strip(" ,.-")
+                    if len(stripped_candidate) >= 4 and not stripped_candidate.isdigit():
+                        try:
+                            loc_llm = ChatGroq(
+                                api_key=self.settings.groq_api_key,
+                                model=self.settings.groq_llm_model,
+                                temperature=0.0,
+                                timeout=self.settings.llm_timeout_seconds,
+                            ).with_structured_output(_GroqLocalityCheck)
+                            loc_res = loc_llm.invoke(
+                                [
+                                    SystemMessage(
+                                        content=(
+                                            f"The citizen was just asked for their exact street, colony, or area inside {preserved_taluka or 'their taluka'}. "
+                                            "Extract ONLY the specific locality/area name (excluding the taluka name). "
+                                            "If the message is just yes/no/ok/ha/nahi/greeting or not a place name, set is_specific_place=false and locality=null."
+                                        )
+                                    ),
+                                    HumanMessage(content=safe_latest),
+                                ]
+                            )
+                            loc_parsed = (
+                                loc_res
+                                if isinstance(loc_res, _GroqLocalityCheck)
+                                else _GroqLocalityCheck.model_validate(loc_res)
+                            )
+                            if loc_parsed.is_specific_place and loc_parsed.locality:
+                                rescued = sanitize_locality(
+                                    loc_parsed.locality,
+                                    taluka=preserved_taluka,
+                                    valid_talukas=valid_talukas,
+                                )
+                                if rescued:
+                                    llm_locality = rescued
+                                    locality_rescued = True
+                                    llm_cit_loc = (
+                                        f"{rescued}, {preserved_taluka}"
+                                        if preserved_taluka and preserved_taluka != "Unspecified"
+                                        else rescued
+                                    )
+                        except Exception as exc:
+                            logger.debug("Focused locality extraction skipped: %s", exc)
+
+                if (parsed.is_specific_locality is False and not llm_locality) or (
                     llm_cit_loc
                     and not sanitize_locality(llm_cit_loc, taluka=preserved_taluka, valid_talukas=valid_talukas)
                 ):
@@ -743,18 +819,30 @@ class IntakeAgent:
                 else:
                     preserved_evidence = "not_checked"
 
-                # Step 5: Independent Multi-Issue Validation
+                # Step 5: Independent Multi-Issue Validation (preserve prior secondary duration/description/location)
+                prev_extra_by_cat = {r.category_id: r for r in slot_state.additional_issue_records}
                 validated_extra_records: list[ExtractedIssueItem] = []
                 for item in parsed.additional_issue_records or []:
                     ex_cid = (item.category_id or "").strip()
                     ex_cat = active_cat_map.get(ex_cid)
                     if ex_cat is None or ex_cid == final_cat_id:
                         continue
-                    ex_desc = redact_pii_text((item.description or "").strip())
+                    prev_ex = prev_extra_by_cat.get(ex_cid)
+                    ex_desc = redact_pii_text(
+                        (item.description or "").strip()
+                        or (prev_ex.description if prev_ex else f"{ex_cat.category} — {ex_cat.subcategory}")
+                    )
                     if not ex_desc:
                         continue
-                    ex_loc = None if is_duration_noise(item.location) else ((item.location or "").strip() or preserved_cit_loc)
-                    ex_dur = (item.duration_text or "").strip() or None
+                    ex_loc = (
+                        None
+                        if is_duration_noise(item.location)
+                        else ((item.location or "").strip() or (prev_ex.location if prev_ex else None) or preserved_cit_loc)
+                    )
+                    raw_ex_dur = (item.duration_text or "").strip() or None
+                    if raw_ex_dur and is_vague_duration(raw_ex_dur):
+                        raw_ex_dur = None
+                    ex_dur = raw_ex_dur or (prev_ex.duration_text if prev_ex else None)
                     ex_missing: list[str] = []
                     if not preserved_taluka or not taluka_verified:
                         ex_missing.append("broad_location_taluka")
@@ -765,7 +853,7 @@ class IntakeAgent:
                             category_id=ex_cat.category_id,
                             category_name=ex_cat.category,
                             subcategory=ex_cat.subcategory,
-                            issue_subtype=item.issue_subtype,
+                            issue_subtype=item.issue_subtype or (prev_ex.issue_subtype if prev_ex else None),
                             description=ex_desc,
                             location=ex_loc,
                             duration_text=ex_dur,
@@ -863,6 +951,7 @@ class IntakeAgent:
                     )
                 elif (
                     llm_reply
+                    and not locality_rescued
                     and not has_critical_rejection
                     and not same_as_prev
                     and (not missing_fields or asks_question)

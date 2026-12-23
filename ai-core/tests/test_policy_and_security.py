@@ -72,13 +72,18 @@ def test_routine_high_confidence_allows_auto_route_and_reversible_auto_resolve()
         departments=CsvDepartmentDirectory(),
         settings=AICoreSettings(),
     )
-    decision = gate.evaluate(_sample_extraction(suggested_category_id="C001", confidence=0.91))
+    # Physical field issue (C001 potholes): auto-routes with work-order, requires officer closure
+    decision_field = gate.evaluate(_sample_extraction(suggested_category_id="C001", confidence=0.91))
+    assert decision_field.gate_outcome == "AUTO_ROUTE_ALLOWED"
+    assert decision_field.requires_hitl is False
+    assert decision_field.allow_auto_route is True
+    assert decision_field.allow_auto_work_order is True
+    assert decision_field.allow_auto_close is False
 
-    assert decision.gate_outcome == "AUTO_ROUTE_ALLOWED"
-    assert decision.requires_hitl is False
-    assert decision.allow_auto_route is True
-    assert decision.allow_auto_work_order is True
-    assert decision.allow_auto_close is True  # Reversible via citizen DISPUTED feedback; sensitive remains False
+    # Digital/advisory routine category (C022): eligible for reversible AI_SYSTEM auto-resolve
+    decision_digital = gate.evaluate(_sample_extraction(suggested_category_id="C022", confidence=0.91))
+    assert decision_digital.gate_outcome == "AUTO_ROUTE_ALLOWED"
+    assert decision_digital.allow_auto_close is True  # Reversible via citizen DISPUTED feedback; sensitive remains False
 
 
 def test_low_confidence_and_missing_taluka_force_hitl() -> None:

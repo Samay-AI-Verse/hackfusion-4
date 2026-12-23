@@ -24,19 +24,47 @@ class TextEncoderPort(Protocol):
 
 
 class LocalMultilingualEncoder:
-    """Lazy-loaded SentenceTransformer matching pgvector dimension configuration."""
+    """Lazy-loaded SentenceTransformer matching pgvector dimension configuration.
+
+    Loads from local Hugging Face cache first (`local_files_only=True`) to avoid slow
+    unauthenticated HF Hub network checks on every restart.
+    """
 
     def __init__(self, model_name: str, expected_dim: int) -> None:
+        import threading
+
         self.model_name = model_name
         self.expected_dim = expected_dim
         self._model = None
+        self._lock = threading.Lock()
 
-    def encode_one(self, text: str) -> list[float]:
-        if self._model is None:
+    def _ensure_model(self):
+        if self._model is not None:
+            return self._model
+        with self._lock:
+            if self._model is not None:
+                return self._model
             from sentence_transformers import SentenceTransformer
 
-            self._model = SentenceTransformer(self.model_name)
-        vec = self._model.encode([text], convert_to_numpy=True, normalize_embeddings=True, show_progress_bar=False)[0]
+            try:
+                self._model = SentenceTransformer(self.model_name, local_files_only=True)
+            except Exception as exc:
+                # First run on a fresh machine without local cache: download once
+                logger.info(
+                    "Local cache miss for embedding model '%s' (%s); downloading from HF Hub.",
+                    self.model_name,
+                    type(exc).__name__,
+                )
+                self._model = SentenceTransformer(self.model_name)
+        return self._model
+
+    def warmup(self) -> None:
+        """Pre-load embedding weights into memory (safe to call in a background startup thread)."""
+        self._ensure_model()
+
+    def encode_one(self, text: str) -> list[float]:
+        model = self._ensure_model()
+        vec = model.encode([text], convert_to_numpy=True, normalize_embeddings=True, show_progress_bar=False)[0]
         arr = np.asarray(vec, dtype=np.float32)
         if arr.shape != (self.expected_dim,):
             raise ValueError(
