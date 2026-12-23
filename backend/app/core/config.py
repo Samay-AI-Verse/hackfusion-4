@@ -29,6 +29,14 @@ class BackendSettings(BaseSettings):
     enable_demo_auth: bool = False
     allow_real_external_dispatch: bool = False
 
+    # Google OAuth 2.0 / OIDC
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    google_redirect_uri: str = "http://localhost:8000/api/v1/auth/google/callback"
+    google_frontend_redirect_uri: str = "http://localhost:3000/login"
+    google_pending_registration_expire_minutes: int = 15
+    refresh_token_expire_days: int = 30
+
     # Databases
     database_url: str = "postgresql+asyncpg://samadhan:samadhan_dev_password@localhost:5432/samadhan_setu"
     sync_database_url: str = "postgresql+psycopg://samadhan:samadhan_dev_password@localhost:5432/samadhan_setu"

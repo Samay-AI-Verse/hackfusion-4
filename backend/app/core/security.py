@@ -11,8 +11,11 @@ import bcrypt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError, jwt
+from sqlalchemy.orm import Session
 
 from app.core.config import BackendSettings, get_settings
+from app.core.database import get_db
+from database.schema import User
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -22,9 +25,10 @@ class AuthenticatedUser:
     id: uuid.UUID
     email: str
     full_name: str
-    role: str  # CITIZEN | OFFICER | ADMIN
+    role: str  # CITIZEN | DEPARTMENT | OFFICER | ADMIN
     department_id: str | None
     preferred_language: str
+    account_status: str = "APPROVED"
 
 
 def hash_password(plain_password: str) -> str:
@@ -53,6 +57,7 @@ def create_access_token(
         "role": user.role,
         "department_id": user.department_id,
         "preferred_language": user.preferred_language,
+        "account_status": user.account_status,
         "exp": expire,
     }
     return jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
@@ -68,6 +73,7 @@ def decode_access_token(token: str, settings: BackendSettings) -> AuthenticatedU
             role=payload["role"],
             department_id=payload.get("department_id"),
             preferred_language=payload.get("preferred_language", "en"),
+            account_status=payload.get("account_status", "APPROVED"),
         )
     except (JWTError, KeyError, ValueError) as exc:
         raise HTTPException(
@@ -79,13 +85,34 @@ def decode_access_token(token: str, settings: BackendSettings) -> AuthenticatedU
 def get_current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     settings: BackendSettings = Depends(get_settings),
+    db: Session = Depends(get_db),
 ) -> AuthenticatedUser:
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication credentials were not provided.",
         )
-    return decode_access_token(credentials.credentials, settings)
+    token_user = decode_access_token(credentials.credentials, settings)
+    user = db.get(User, token_user.id)
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="The account for this session no longer exists.",
+        )
+    if user.account_status != "APPROVED":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This account is not approved for access.",
+        )
+    return AuthenticatedUser(
+        id=user.id,
+        email=user.email,
+        full_name=user.full_name,
+        role=user.role,
+        department_id=user.department_id,
+        preferred_language=user.preferred_language,
+        account_status=user.account_status,
+    )
 
 
 def require_roles(*allowed_roles: str) -> Callable[[AuthenticatedUser], AuthenticatedUser]:

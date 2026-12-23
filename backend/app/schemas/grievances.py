@@ -85,6 +85,7 @@ class GrievanceSummaryItem(BaseModel):
     category_id: str
     department_id: str
     assigned_to_label: str | None = None
+    assigned_officer_id: UUID | None = None
     broad_location_taluka: str
     broad_location_locality: str
     status: str

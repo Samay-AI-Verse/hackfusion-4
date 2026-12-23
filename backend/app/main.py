@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 
+from alembic import command
+from alembic.config import Config
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from slowapi import Limiter, _rate_limit_exceeded_handler
@@ -11,9 +14,16 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
 from app.api.v1 import auth, catalog, grievances, operations
-from app.core.config import get_settings
+from app.core.config import BackendSettings, get_settings
 from app.core.database import init_db_session_factory
 from app.jobs.sla_scheduler import start_sla_scheduler
+
+
+def _upgrade_database(settings: BackendSettings) -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    config = Config(str(repo_root / "database" / "alembic.ini"))
+    config.set_main_option("script_location", str(repo_root / "database" / "migrations"))
+    command.upgrade(config, "head")
 
 
 def create_app() -> FastAPI:
@@ -21,9 +31,31 @@ def create_app() -> FastAPI:
     limiter = Limiter(key_func=get_remote_address, default_limits=["120/minute"])
 
     @asynccontextmanager
-    async def lifespan(_: FastAPI):
-        init_db_session_factory(settings.sync_database_url)
-        scheduler = start_sla_scheduler(settings.sla_scan_interval_minutes) if settings.enable_sla_scheduler else None
+    async def lifespan(app: FastAPI):
+        settings_provider = app.dependency_overrides.get(get_settings)
+        runtime_settings = settings_provider() if settings_provider else settings
+        if runtime_settings.app_env.lower() in {"development", "demo"}:
+            _upgrade_database(runtime_settings)
+        init_db_session_factory(runtime_settings.sync_database_url)
+        scheduler = (
+            start_sla_scheduler(runtime_settings.sla_scan_interval_minutes)
+            if runtime_settings.enable_sla_scheduler
+            else None
+        )
+        if runtime_settings.app_env != "test":
+            import threading
+
+            from app.services.engine_factory import get_shared_encoder
+
+            def _warmup_encoder() -> None:
+                try:
+                    enc = get_shared_encoder(runtime_settings)
+                    if hasattr(enc, "warmup"):
+                        enc.warmup()
+                except Exception:
+                    pass
+
+            threading.Thread(target=_warmup_encoder, daemon=True, name="encoder-warmup").start()
         try:
             yield
         finally:
@@ -38,6 +70,7 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
     app.state.limiter = limiter
+    # pyrefly: ignore[bad-argument-type]
     app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
     app.add_middleware(

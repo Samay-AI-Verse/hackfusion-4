@@ -219,7 +219,7 @@ def list_grievances(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
-    actor: AuthenticatedUser = Depends(require_roles("OFFICER", "ADMIN")),
+    actor: AuthenticatedUser = Depends(require_roles("DEPARTMENT", "OFFICER", "ADMIN")),
 ) -> list[GrievanceSummaryItem]:
     return grievance_service.list_grievances(
         db,

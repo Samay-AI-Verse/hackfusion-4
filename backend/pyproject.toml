@@ -18,6 +18,7 @@ dependencies = [
   "pgvector>=0.3.6",
   "python-jose[cryptography]>=3.3.0",
   "bcrypt>=4.2.0",
+  "google-auth>=2.23,<3.0",
   "python-multipart>=0.0.17",
   "slowapi>=0.1.9",
   "apscheduler>=3.10.4",
