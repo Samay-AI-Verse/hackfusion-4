@@ -225,7 +225,7 @@ def test_routine_auto_route_duplicate_cluster_notifications_and_work_order_idemp
 
     monkeypatch.setattr(IntakeAgent, "extract_draft", _mock_high_conf_extract)
 
-    # 1. First routine ticket -> auto-routes, creates mock work-order & AI_SYSTEM auto-resolves (Scenario 1)
+    # 1. First routine physical ticket (C001 pothole) -> auto-routes & creates mock work-order, stays 'In Progress'
     d1 = client.post(
         "/api/v1/grievances/intake-draft",
         data={"text": "Large potholes near Bhokar Bus Stand main road.", "language_hint": "en"},
@@ -238,8 +238,8 @@ def test_routine_auto_route_duplicate_cluster_notifications_and_work_order_idemp
         headers=_auth_headers(citizen_token),
     )
     assert g1_res.status_code == 201
-    assert g1_res.json()["triage_status"] == "ROUTED_AND_AUTO_RESOLVED"
-    assert g1_res.json()["grievance"]["status"] == "Resolved"
+    assert g1_res.json()["triage_status"] == "ROUTED_AND_WORK_ORDER_CREATED"
+    assert g1_res.json()["grievance"]["status"] == "In Progress"
     g1_id = g1_res.json()["grievance"]["id"]
     g1_code = g1_res.json()["grievance"]["tracking_code"]
 
@@ -558,6 +558,202 @@ def test_phase3_image_only_draft_recovery_and_cancellation(client, monkeypatch) 
     )
     assert cancel_btn.status_code == 200
     assert cancel_btn.json()["status"] == "CANCELLED"
+
+
+def test_department_and_officer_access_requires_two_level_approval(
+    client, db_session_factory, monkeypatch
+) -> None:
+    phone_counter = [0]
+
+    def register_official(email: str, role: str, department_id: str) -> dict:
+        phone = f"98765432{10 + phone_counter[0]:02d}"
+        phone_counter[0] += 1
+        response = client.post(
+            "/api/v1/auth/register-official",
+            json={
+                "email": email,
+                "password": "StrongPassword#123",
+                "full_name": "Access Applicant",
+                "phone_number": phone,
+                "role": role,
+                "department_id": department_id,
+            },
+        )
+        assert response.status_code == 201, response.text
+        assert response.json()["user"]["account_status"] == "PENDING"
+        return response.json()
+
+    def login(email: str):
+        return client.post(
+            "/api/v1/auth/login",
+            json={"email": email, "password": "StrongPassword#123"},
+        )
+
+    departments = client.get("/api/v1/auth/departments")
+    assert departments.status_code == 200
+    assert any(item["department_id"] == "D001" for item in departments.json())
+
+    admin_token = client.post(
+        "/api/v1/auth/demo-login", json={"demo_persona": "ADMIN"}
+    ).json()["access_token"]
+    citizen_token = client.post(
+        "/api/v1/auth/demo-login", json={"demo_persona": "CITIZEN"}
+    ).json()["access_token"]
+
+    dept_one = register_official("dept.one@example.com", "DEPARTMENT", "D001")
+    dept_two = register_official("dept.two@example.com", "DEPARTMENT", "D017")
+    assert login("dept.one@example.com").status_code == 403
+    assert "pending approval" in login("dept.one@example.com").json()["detail"].lower()
+
+    assert client.get(
+        "/api/v1/auth/department-requests", headers=_auth_headers(citizen_token)
+    ).status_code == 403
+    dept_requests = client.get(
+        "/api/v1/auth/department-requests", headers=_auth_headers(admin_token)
+    )
+    assert dept_requests.status_code == 200
+    assert {item["id"] for item in dept_requests.json()} >= {
+        dept_one["user"]["id"],
+        dept_two["user"]["id"],
+    }
+
+    for account in (dept_one, dept_two):
+        approved = client.patch(
+            f"/api/v1/auth/department-requests/{account['user']['id']}",
+            json={"decision": "APPROVE"},
+            headers=_auth_headers(admin_token),
+        )
+        assert approved.status_code == 200
+        assert approved.json()["account_status"] == "APPROVED"
+
+    dept_one_token = login("dept.one@example.com").json()["access_token"]
+    dept_two_token = login("dept.two@example.com").json()["access_token"]
+    officer_one = register_official("officer.one@example.com", "OFFICER", "D001")
+    officer_two = register_official("officer.two@example.com", "OFFICER", "D017")
+    assert login("officer.one@example.com").status_code == 403
+
+    visible_requests = client.get(
+        "/api/v1/auth/officer-requests", headers=_auth_headers(dept_one_token)
+    )
+    assert visible_requests.status_code == 200
+    assert [item["id"] for item in visible_requests.json()] == [officer_one["user"]["id"]]
+    assert client.patch(
+        f"/api/v1/auth/officer-requests/{officer_two['user']['id']}",
+        json={"decision": "APPROVE"},
+        headers=_auth_headers(dept_one_token),
+    ).status_code == 403
+    assert client.get(
+        "/api/v1/auth/officer-requests", headers=_auth_headers(dept_two_token)
+    ).json()[0]["id"] == officer_two["user"]["id"]
+
+    approved_officer = client.patch(
+        f"/api/v1/auth/officer-requests/{officer_one['user']['id']}",
+        json={"decision": "APPROVE"},
+        headers=_auth_headers(dept_one_token),
+    )
+    assert approved_officer.status_code == 200
+    officer_session = login("officer.one@example.com")
+    assert officer_session.json()["user"]["role"] == "OFFICER"
+    officer_token = officer_session.json()["access_token"]
+    assert client.get(
+        "/api/v1/auth/department-requests", headers=_auth_headers(dept_one_token)
+    ).status_code == 403
+
+    from samadhan_ai.contracts import IntakeDraftOutput, IntakeExtraction
+    from samadhan_ai.nodes.intake_node import IntakeAgent
+
+    def _mock_pothole_extract(self, draft_input, categories):
+        return IntakeDraftOutput(
+            model_used="test-model",
+            extraction=IntakeExtraction(
+                detected_language="en",
+                original_text=draft_input.raw_text or "",
+                normalized_text_en="Potholes near Bhokar Bus Stand.",
+                ai_summary="Potholes near Bhokar Bus Stand.",
+                suggested_category_id="C001",
+                suggested_category_name="Roads and Infrastructure",
+                suggested_subcategory="Potholes / damaged roads",
+                broad_location_taluka="Bhokar",
+                broad_location_locality="Bhokar Town",
+                urgency="HIGH",
+                sentiment="CONCERNED",
+                confidence=0.94,
+                missing_fields=[],
+                confirmation_prompt_localized="Confirm pothole complaint in Bhokar?",
+                used_fallback=False,
+            ),
+        )
+
+    monkeypatch.setattr(IntakeAgent, "extract_draft", _mock_pothole_extract)
+    citizen_token = client.post(
+        "/api/v1/auth/demo-login", json={"demo_persona": "CITIZEN"}
+    ).json()["access_token"]
+    draft = client.post(
+        "/api/v1/grievances/intake-draft",
+        data={"text": "Potholes near Bhokar Bus Stand.", "language_hint": "en"},
+        headers=_auth_headers(citizen_token),
+    )
+    assert draft.status_code == 200
+    submitted = client.post(
+        "/api/v1/grievances",
+        json={
+            "draft_id": draft.json()["draft_id"],
+            "idempotency_key": "approved-officer-routing-1",
+            "confirmed_category_id": "C001",
+            "confirmed_taluka": "Bhokar",
+            "confirmed_locality": "Bhokar Town",
+        },
+        headers=_auth_headers(citizen_token),
+    )
+    assert submitted.status_code == 201, submitted.text
+    assigned = submitted.json()["grievance"]
+    assert assigned["department_id"] == "D001"
+    assert assigned["assigned_officer_id"] == officer_one["user"]["id"]
+    assert assigned["assigned_to_label"] == "Access Applicant"
+    department_queue = client.get(
+        "/api/v1/grievances", headers=_auth_headers(dept_one_token)
+    )
+    assert department_queue.status_code == 200
+    assert [item["id"] for item in department_queue.json()] == [assigned["id"]]
+    assert client.get(
+        "/api/v1/grievances", headers=_auth_headers(dept_two_token)
+    ).json() == []
+
+    from database.schema import Notification, User
+    import uuid
+
+    notification_id = uuid.uuid4()
+    with db_session_factory() as session:
+        approved_user = session.get(User, uuid.UUID(officer_one["user"]["id"]))
+        assert approved_user is not None
+        approved_user.account_status = "REJECTED"
+        session.add(
+            Notification(
+                id=notification_id,
+                grievance_id=uuid.UUID(assigned["id"]),
+                user_id=None,
+                recipient_role="OFFICER",
+                channel="IN_APP",
+                language="en",
+                message="Department case needs a follow-up.",
+                is_read=False,
+            )
+        )
+        session.commit()
+    assert client.get(
+        "/api/v1/auth/me", headers=_auth_headers(officer_token)
+    ).status_code == 403
+    own_notifications = client.get(
+        "/api/v1/notifications", headers=_auth_headers(dept_one_token)
+    )
+    assert [item["id"] for item in own_notifications.json()] == [str(notification_id)]
+    assert client.get(
+        "/api/v1/notifications", headers=_auth_headers(dept_two_token)
+    ).json() == []
+    assert client.patch(
+        f"/api/v1/notifications/{notification_id}/read",
+        headers=_auth_headers(dept_two_token),
+    ).status_code == 403
     after_btn = client.get("/api/v1/grievances/drafts/active", headers=_auth_headers(citizen_token))
     assert after_btn.status_code == 200
     assert after_btn.json() is None

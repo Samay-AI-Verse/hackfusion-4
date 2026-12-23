@@ -8,6 +8,7 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
+from app.core.config import get_settings
 from database.schema import Base
 
 config = context.config
@@ -19,10 +20,7 @@ target_metadata = Base.metadata
 
 
 def get_sync_url() -> str:
-    return os.getenv(
-        "SYNC_DATABASE_URL",
-        "postgresql+psycopg://samadhan:samadhan_dev_password@localhost:5432/samadhan_setu",
-    )
+    return os.getenv("SYNC_DATABASE_URL", get_settings().sync_database_url)
 
 
 def run_migrations_offline() -> None:
