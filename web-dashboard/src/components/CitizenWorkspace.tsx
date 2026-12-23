@@ -24,6 +24,7 @@ import {
   HeartPulse,
   ImagePlus,
   LayoutDashboard,
+  Link2,
   Loader2,
   LogOut,
   MapPin,
@@ -310,6 +311,9 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
   const [officialRequestOpen, setOfficialRequestOpen] = useState(false);
   const [officialRequestRole, setOfficialRequestRole] = useState<"DEPARTMENT" | "OFFICER">("OFFICER");
   const [officialRequestDepartmentId, setOfficialRequestDepartmentId] = useState("");
+  const [officialRequestDesignation, setOfficialRequestDesignation] = useState("");
+  const [officialRequestEmployeeId, setOfficialRequestEmployeeId] = useState("");
+  const [googleLinkNotice, setGoogleLinkNotice] = useState<string | null>(null);
 
   // Queries
   const grievancesQ = useQuery({
@@ -337,6 +341,11 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
     queryFn: api.registrationDepartments,
     enabled: officialRequestOpen,
   });
+  const googleLinkStatusQ = useQuery({
+    queryKey: ["google-link-status", user?.id],
+    queryFn: api.googleLinkStatus,
+    enabled: Boolean(user && user.role !== "ADMIN"),
+  });
 
   const markReadMut = useMutation({
     mutationFn: (id: string) => api.markNotificationRead(id),
@@ -359,11 +368,23 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
       api.requestOfficialUpgrade({
         role: officialRequestRole,
         department_id: officialRequestDepartmentId,
+        designation: officialRequestDesignation.trim() || undefined,
+        employee_id: officialRequestEmployeeId.trim() || undefined,
       }),
     onSuccess: () => {
       setOfficialRequestOpen(false);
       logout();
       router.replace("/login?status=official-pending");
+    },
+  });
+  const googleLinkMut = useMutation({
+    mutationFn: api.startGoogleLink,
+    onSuccess: (result) => {
+      window.sessionStorage.setItem(
+        "samadhan_google_link_return",
+        `${window.location.pathname}${window.location.search}`
+      );
+      window.location.assign(result.authorization_url);
     },
   });
 
@@ -416,6 +437,14 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
+
+  useEffect(() => {
+    const savedNotice = window.sessionStorage.getItem("samadhan_google_link_notice");
+    if (savedNotice) {
+      setGoogleLinkNotice(savedNotice);
+      window.sessionStorage.removeItem("samadhan_google_link_notice");
+    }
+  }, []);
 
   const getCraftedDescription = (ext: IntakeDraftResponse["extraction"]) =>
     (ext.problem_understanding_summary || ext.ai_summary || ext.normalized_text_en || ext.original_text).trim();
@@ -1424,7 +1453,7 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
 
         <textarea
           suppressHydrationWarning
-          rows={1}
+          rows={2}
           value={complaintText}
           onChange={(e) => setComplaintText(e.target.value)}
           onKeyDown={handleComposerKeyDown}
@@ -1433,7 +1462,7 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
               ? "Add location, duration, or reply..."
               : "Describe your complaint in Marathi, Hindi, or English..."
           }
-          className="max-h-24 min-h-[34px] flex-1 resize-none bg-transparent px-1 py-1.5 font-mono text-[13px] text-[#161614] placeholder:text-[#8c857a] focus:outline-none"
+          className="max-h-24 min-h-[40px] flex-1 resize-none bg-transparent px-1 py-1.5 font-mono text-[13px] leading-5 text-[#161614] placeholder:text-[#8c857a] focus:outline-none"
         />
 
         <button
@@ -1569,6 +1598,58 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
               <Building2 className="h-3.5 w-3.5 shrink-0" />
               {!collapsed && <span>Request official access</span>}
             </button>
+          )}
+
+          {user.role !== "ADMIN" && (
+            <>
+              {!collapsed && googleLinkNotice && (
+                <p role="status" className="px-1 text-[10px] leading-relaxed text-emerald-200">
+                  {googleLinkNotice}
+                </p>
+              )}
+              {!collapsed && googleLinkStatusQ.isError && (
+                <p role="alert" className="px-1 text-[10px] leading-relaxed text-rose-300">
+                  Could not load Google account status: {googleLinkStatusQ.error.message}
+                </p>
+              )}
+              <button
+                suppressHydrationWarning
+                type="button"
+                title={
+                  collapsed
+                    ? googleLinkStatusQ.data?.linked
+                      ? "Google account linked"
+                      : "Link Google account"
+                    : undefined
+                }
+                disabled={
+                  googleLinkStatusQ.isLoading ||
+                  googleLinkStatusQ.isError ||
+                  googleLinkStatusQ.data?.linked ||
+                  googleLinkMut.isPending
+                }
+                onClick={() => googleLinkMut.mutate()}
+                className={`flex w-full items-center justify-center gap-2 rounded-full border border-white/[0.12] bg-[#201e1b] py-2 text-xs font-semibold text-[#d6d1c8] transition-all hover:border-[#cf6d39]/50 hover:bg-[#3a332d] hover:text-[#e89f74] disabled:cursor-default disabled:opacity-70 ${
+                  collapsed ? "px-0" : "px-4"
+                }`}
+              >
+                <Link2 className="h-3.5 w-3.5 shrink-0" />
+                {!collapsed && (
+                  <span>
+                    {googleLinkStatusQ.data?.linked
+                      ? `Google linked${googleLinkStatusQ.data.email ? ` · ${googleLinkStatusQ.data.email}` : ""}`
+                      : googleLinkMut.isPending
+                        ? "Starting Google..."
+                        : "Link Google account"}
+                  </span>
+                )}
+              </button>
+              {!collapsed && googleLinkMut.isError && (
+                <p role="alert" className="px-1 text-[10px] leading-relaxed text-rose-300">
+                  {googleLinkMut.error.message}
+                </p>
+              )}
+            </>
           )}
 
           <button
@@ -1919,8 +2000,8 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
           {/* ========== HOME VIEW (Calm Warm Cream Dashboard + Snapshot Graph) ========== */}
           {view === "home" && (
             <>
-              <main className="flex flex-1 flex-col justify-center overflow-hidden">
-                <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-5 sm:px-6">
+              <main className="no-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain">
+                <div className="mx-auto flex min-h-full w-full max-w-2xl flex-col justify-start gap-5 px-4 py-5 sm:justify-center sm:gap-6 sm:px-6">
                   <div className="pt-2">
                     <h1 className="inline-block rounded-[12px] bg-[#cf6d39]/12 px-4 py-1.5 text-2xl font-bold tracking-tight text-[#161614] sm:text-3xl">
                       Welcome, {firstName}!
@@ -3031,6 +3112,32 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
                           {registrationDepartmentsQ.error.message}
                         </p>
                       )}
+                    </div>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-xs font-medium text-[#57534e]">
+                          Designation <span className="text-[#8a8275]">(optional)</span>
+                        </label>
+                        <input
+                          maxLength={120}
+                          value={officialRequestDesignation}
+                          onChange={(event) => setOfficialRequestDesignation(event.target.value)}
+                          placeholder="e.g. Junior Engineer"
+                          className="w-full rounded-[10px] border border-[#d6cfc2] bg-white px-3 py-2 text-sm text-[#161614] focus:border-[#cf6d39] focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-xs font-medium text-[#57534e]">
+                          Employee ID <span className="text-[#8a8275]">(optional)</span>
+                        </label>
+                        <input
+                          maxLength={80}
+                          value={officialRequestEmployeeId}
+                          onChange={(event) => setOfficialRequestEmployeeId(event.target.value)}
+                          placeholder="Your official ID"
+                          className="w-full rounded-[10px] border border-[#d6cfc2] bg-white px-3 py-2 text-sm text-[#161614] focus:border-[#cf6d39] focus:outline-none"
+                        />
+                      </div>
                     </div>
                     {officialRequestMut.isError && (
                       <p role="alert" className="rounded-[9px] bg-rose-50 px-3 py-2 text-xs text-rose-800">

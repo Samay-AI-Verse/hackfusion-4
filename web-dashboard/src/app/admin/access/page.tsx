@@ -21,6 +21,12 @@ function RequestCard({
         <div>
           <p className="font-semibold text-[#161614]">{request.full_name}</p>
           <p className="mt-1 text-xs text-[#78716c]">{request.email} · {request.phone_number}</p>
+          {(request.designation || request.employee_id) && (
+            <p className="mt-1 text-xs text-[#57534e]">
+              {request.designation || "Designation not provided"}
+              {request.employee_id ? ` · Employee ID: ${request.employee_id}` : ""}
+            </p>
+          )}
           <p className="mt-2 text-xs font-medium text-[#57534e]">
             {request.department_name} <span className="font-mono">({request.department_id})</span>
           </p>

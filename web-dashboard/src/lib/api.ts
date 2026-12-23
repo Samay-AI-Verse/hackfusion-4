@@ -7,12 +7,14 @@ import type {
   GrievanceDetailResponse,
   GrievanceSummaryItem,
   GoogleAuthStartResponse,
+  GoogleLinkStatusResponse,
   HumanApprovalItem,
   IntakeDraftResponse,
   NotificationItem,
   DepartmentOption,
   OfficialAccountItem,
   OfficialRegistrationResponse,
+  PasswordResetResponse,
   PublicTrackResponse,
   SLAAlertItem,
   TokenResponse,
@@ -143,6 +145,19 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   startGoogleAuth: () => apiFetch<GoogleAuthStartResponse>("/auth/google/start"),
+  googleLinkStatus: () => apiFetch<GoogleLinkStatusResponse>("/auth/google/link/status"),
+  startGoogleLink: () =>
+    apiFetch<GoogleAuthStartResponse>("/auth/google/link/start", { method: "POST" }),
+  requestPasswordReset: (email: string) =>
+    apiFetch<PasswordResetResponse>("/auth/password/forgot", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    }),
+  confirmPasswordReset: (token: string, password: string, confirm_password: string) =>
+    apiFetch<PasswordResetResponse>("/auth/password/reset", {
+      method: "POST",
+      body: JSON.stringify({ token, password, confirm_password }),
+    }),
   completeGoogleRegistration: (payload: {
     pending_registration_token: string;
     full_name: string;
@@ -150,6 +165,8 @@ export const api = {
     department_id?: string;
     gender?: "Male" | "Female" | "Other" | "Prefer not to say";
     phone_number: string;
+    designation?: string;
+    employee_id?: string;
     preferred_language: "en" | "hi" | "mr";
     password: string;
     confirm_password: string;
@@ -163,7 +180,12 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ email, password }),
     }),
-  requestOfficialUpgrade: (payload: { role: "DEPARTMENT" | "OFFICER"; department_id: string }) =>
+  requestOfficialUpgrade: (payload: {
+    role: "DEPARTMENT" | "OFFICER";
+    department_id: string;
+    designation?: string;
+    employee_id?: string;
+  }) =>
     apiFetch<OfficialRegistrationResponse>("/auth/request-official-upgrade", {
       method: "POST",
       body: JSON.stringify(payload),
@@ -189,6 +211,8 @@ export const api = {
     phone_number: string;
     role: "DEPARTMENT" | "OFFICER";
     department_id: string;
+    designation?: string;
+    employee_id?: string;
   }) =>
     apiFetch<OfficialRegistrationResponse>("/auth/register-official", {
       method: "POST",

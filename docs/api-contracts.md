@@ -5,17 +5,20 @@ Unified REST contract consumed identically by `samadhan-setu/web-dashboard/` and
 ## Authentication & Catalog
 - `POST /api/v1/auth/register` — Register citizen account (email + bcrypt password + preferred language `en|hi|mr`).
 - `GET /api/v1/auth/departments` — Public department ID/name options used by official registration.
-- `POST /api/v1/auth/register-official` — Register a `DEPARTMENT` or `OFFICER` account (name, 10-digit mobile, email, password, department); creates a locked `PENDING` account.
+- `POST /api/v1/auth/register-official` — Register a `DEPARTMENT` or `OFFICER` account (name, 10-digit mobile, email, password, department, optional designation/employee ID); creates a locked `PENDING` account.
 - `POST /api/v1/auth/login` — Standard email/password login returning JWT + `UserProfile`.
 - `GET /api/v1/auth/google/start`, `GET /api/v1/auth/google/callback` — Start Google OAuth/OpenID Connect and verify Google's callback; configure `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and the exact `GOOGLE_REDIRECT_URI` in the backend environment.
-- `POST /api/v1/auth/google/complete-registration` — Complete a first-time, Google-verified citizen registration with profile details and password.
+- `POST /api/v1/auth/google/complete-registration` — Complete a first-time, Google-verified account registration with profile details, password, and optional official designation/employee ID.
+- `GET /api/v1/auth/google/link/status`, `POST /api/v1/auth/google/link/start` — Authenticated non-admin users can inspect/link one Google identity. The callback is bound to the current account and requires Google's verified email to match the account email.
+- `POST /api/v1/auth/password/forgot`, `POST /api/v1/auth/password/reset` — Request a generic, enumeration-safe reset response, then consume a one-time reset token. Tokens are stored hashed, expire, and reset revokes active refresh sessions; the email link keeps its token in the URL fragment so it is not sent in HTTP requests.
 - `POST /api/v1/auth/refresh`, `POST /api/v1/auth/logout` — Rotate or revoke a refresh session created by Google sign-in/registration.
 - `GET /api/v1/auth/department-requests`, `PATCH /api/v1/auth/department-requests/{account_id}` — Admin-only department access approval/rejection.
 - `GET /api/v1/auth/officer-requests`, `PATCH /api/v1/auth/officer-requests/{account_id}` — Approved department manager reviews officers for their own department only.
 - `POST /api/v1/auth/demo-login` — **Disabled by default (`403 Forbidden`)** unless `ENABLE_DEMO_AUTH=true` and `APP_ENV in {development, demo}`.
 - `GET /api/v1/auth/me` — Current authenticated user profile.
 - Non-approved accounts cannot log in or use existing tokens; account status and role are reloaded from the database on each authenticated request.
-- Google sign-in is citizen-only. Never expose the Google client secret to the browser; an OAuth API key is not required.
+- Password reset email requires SMTP configuration (`SMTP_HOST`, `SMTP_FROM_EMAIL`, and optional paired `SMTP_USERNAME`/`SMTP_PASSWORD`). The endpoint returns `503` for all requests when SMTP is not configured; reset tokens are never returned by the API.
+- Never expose the Google client secret or SMTP password to the browser; a Google OAuth API key is not required.
 - `GET /api/v1/categories` / `PATCH /api/v1/categories/{category_id}` (`ADMIN` only; enforces `NOT (sensitive AND auto_resolution_allowed)`).
 - `GET /api/v1/departments` — Department directory with mock webhooks (`is_real_contact=false`).
 

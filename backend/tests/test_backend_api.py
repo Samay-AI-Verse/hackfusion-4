@@ -600,7 +600,13 @@ def test_department_and_officer_access_requires_two_level_approval(
 ) -> None:
     phone_counter = [0]
 
-    def register_official(email: str, role: str, department_id: str) -> dict:
+    def register_official(
+        email: str,
+        role: str,
+        department_id: str,
+        designation: str | None = None,
+        employee_id: str | None = None,
+    ) -> dict:
         phone = f"98765432{10 + phone_counter[0]:02d}"
         phone_counter[0] += 1
         response = client.post(
@@ -612,6 +618,8 @@ def test_department_and_officer_access_requires_two_level_approval(
                 "phone_number": phone,
                 "role": role,
                 "department_id": department_id,
+                "designation": designation,
+                "employee_id": employee_id,
             },
         )
         assert response.status_code == 201, response.text
@@ -663,7 +671,13 @@ def test_department_and_officer_access_requires_two_level_approval(
 
     dept_one_token = login("dept.one@example.com").json()["access_token"]
     dept_two_token = login("dept.two@example.com").json()["access_token"]
-    officer_one = register_official("officer.one@example.com", "OFFICER", "D001")
+    officer_one = register_official(
+        "officer.one@example.com",
+        "OFFICER",
+        "D001",
+        designation="Junior Engineer",
+        employee_id="PWD-1042",
+    )
     officer_two = register_official("officer.two@example.com", "OFFICER", "D017")
     assert login("officer.one@example.com").status_code == 403
 
@@ -672,6 +686,8 @@ def test_department_and_officer_access_requires_two_level_approval(
     )
     assert visible_requests.status_code == 200
     assert [item["id"] for item in visible_requests.json()] == [officer_one["user"]["id"]]
+    assert visible_requests.json()[0]["designation"] == "Junior Engineer"
+    assert visible_requests.json()[0]["employee_id"] == "PWD-1042"
     assert client.patch(
         f"/api/v1/auth/officer-requests/{officer_two['user']['id']}",
         json={"decision": "APPROVE"},

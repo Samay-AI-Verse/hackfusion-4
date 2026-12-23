@@ -156,6 +156,8 @@ def test_google_official_pending_then_switch_to_citizen(client, db_session_facto
             "full_name": "Officer Applicant",
             "role": "OFFICER",
             "department_id": "D001",
+            "designation": "Field Officer",
+            "employee_id": "WSC-221",
             "phone_number": "+91 9811122233",
             "preferred_language": "en",
             "password": "StrongPassword#123",
@@ -168,6 +170,12 @@ def test_google_official_pending_then_switch_to_citizen(client, db_session_facto
     assert body["access_token"] == ""
     assert body["user"]["role"] == "OFFICER"
     assert body["user"]["account_status"] == "PENDING"
+    from database.schema import User
+
+    with db_session_factory() as session:
+        applicant = session.query(User).filter_by(email="officer.applicant@example.com").one()
+        assert applicant.designation == "Field Officer"
+        assert applicant.employee_id == "WSC-221"
 
     # Cannot sign in while PENDING
     blocked = client.post(
@@ -257,3 +265,112 @@ def test_admin_blocked_from_google_login(client, db_session_factory, monkeypatch
     )
     assert "google_error" in frag
     assert "email and password" in frag["google_error"][0].lower()
+
+
+def _link_google_identity(
+    client,
+    monkeypatch,
+    access_token: str,
+    email: str,
+    subject: str,
+) -> dict[str, list[str]]:
+    settings = _google_settings()
+    client.app.dependency_overrides[get_settings] = lambda: settings
+    response = client.post(
+        "/api/v1/auth/google/link/start",
+        headers={"Authorization": f"Bearer {access_token}"},
+    )
+    assert response.status_code == 200, response.text
+    params = parse_qs(urlsplit(response.json()["authorization_url"]).query)
+    state = params["state"][0]
+    nonce_hash = sha256(params["nonce"][0].encode("utf-8")).hexdigest()
+
+    async def exchange_code(_code: str, _settings: BackendSettings) -> dict[str, str]:
+        return {"id_token": "mock-google-id-token"}
+
+    def verify_id_token(_id_token: str, _audience: str, expected_nonce_hash: str, _certs: dict):
+        assert expected_nonce_hash == nonce_hash
+        return {
+            "sub": subject,
+            "email": email,
+            "email_verified": True,
+            "name": "Linked User",
+        }
+
+    monkeypatch.setattr(google_auth_service, "_exchange_code_for_tokens", exchange_code)
+    monkeypatch.setattr(google_auth_service, "_verify_id_token", verify_id_token)
+    callback = client.get(
+        "/api/v1/auth/google/callback",
+        params={"code": "mock-code", "state": state},
+        follow_redirects=False,
+    )
+    assert callback.status_code == 303
+    return parse_qs(urlsplit(callback.headers["location"]).fragment)
+
+
+def test_google_account_linking_requires_matching_verified_email_and_is_unique(
+    client, monkeypatch
+) -> None:
+    first = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "first.link@example.com",
+            "password": "StrongPassword#123",
+            "full_name": "First Link",
+            "preferred_language": "en",
+        },
+    )
+    second = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "second.link@example.com",
+            "password": "StrongPassword#123",
+            "full_name": "Second Link",
+            "preferred_language": "en",
+        },
+    )
+    assert first.status_code == second.status_code == 201
+    first_token = first.json()["access_token"]
+    second_token = second.json()["access_token"]
+
+    initial_status = client.get(
+        "/api/v1/auth/google/link/status",
+        headers={"Authorization": f"Bearer {first_token}"},
+    )
+    assert initial_status.status_code == 200
+    assert initial_status.json() == {"linked": False, "email": None}
+
+    linked = _link_google_identity(
+        client,
+        monkeypatch,
+        first_token,
+        "first.link@example.com",
+        "linked-google-subject",
+    )
+    assert linked["google_link_status"] == ["success"]
+
+    first_status = client.get(
+        "/api/v1/auth/google/link/status",
+        headers={"Authorization": f"Bearer {first_token}"},
+    )
+    assert first_status.json() == {"linked": True, "email": "first.link@example.com"}
+
+    mismatched_email = _link_google_identity(
+        client,
+        monkeypatch,
+        second_token,
+        "first.link@example.com",
+        "another-google-subject",
+    )
+    assert "google_error" in mismatched_email
+    assert "must match" in mismatched_email["google_error"][0]
+
+    already_linked = _link_google_identity(
+        client,
+        monkeypatch,
+        second_token,
+        "second.link@example.com",
+        "linked-google-subject",
+    )
+    assert "google_error" in already_linked
+    assert "already linked" in already_linked["google_error"][0]

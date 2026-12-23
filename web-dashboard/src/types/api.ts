@@ -39,6 +39,8 @@ export interface OfficialAccountItem {
   email: string;
   full_name: string;
   phone_number: string | null;
+  designation?: string | null;
+  employee_id?: string | null;
   role: "DEPARTMENT" | "OFFICER";
   department_id: string;
   department_name: string;
@@ -62,6 +64,15 @@ export interface TokenResponse {
 
 export interface GoogleAuthStartResponse {
   authorization_url: string;
+}
+
+export interface GoogleLinkStatusResponse {
+  linked: boolean;
+  email: string | null;
+}
+
+export interface PasswordResetResponse {
+  message: string;
 }
 
 export interface CategoryPolicyRecord {

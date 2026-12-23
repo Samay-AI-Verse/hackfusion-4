@@ -134,7 +134,15 @@ def build_google_auth_start(
     return GoogleAuthStartResponse(authorization_url=url), state, nonce
 
 
-def store_oauth_state(session: Session, state: str, nonce: str, settings: BackendSettings) -> None:
+def store_oauth_state(
+    session: Session,
+    state: str,
+    nonce: str,
+    settings: BackendSettings,
+    *,
+    flow_type: str = "AUTH",
+    link_user_id: uuid.UUID | None = None,
+) -> None:
     """Persist state+nonce hashes so callback can verify and prevent CSRF/replay."""
     expires = datetime.now(timezone.utc) + timedelta(
         minutes=settings.google_pending_registration_expire_minutes
@@ -144,6 +152,8 @@ def store_oauth_state(session: Session, state: str, nonce: str, settings: Backen
         provider="google",
         provider_subject="__STATE__",  # marker; real subject filled at callback
         provider_email="",
+        flow_type=flow_type,
+        link_user_id=link_user_id,
         oauth_state_hash=_hash_state(state),
         nonce_hash=_hash_state(nonce),
         token_hash=_hash_state(state),  # reuse as opaque handle
@@ -403,6 +413,76 @@ async def handle_google_callback(
     google_name = payload.get("name", "")
     google_email_verified = bool(payload.get("email_verified"))
 
+    if oauth_state.flow_type == "LINK":
+        if not google_email_verified or oauth_state.link_user_id is None:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Google email is not verified.")
+        user = session.get(User, oauth_state.link_user_id)
+        if user is None or user.account_status != "APPROVED":
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is not active.")
+        if user.role == "ADMIN":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Admin accounts cannot link Google sign-in.",
+            )
+        if user.email.casefold() != google_email.casefold():
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="The verified Google email must match your SamadhanSetu account email.",
+            )
+
+        identity = session.scalar(
+            select(GoogleIdentity).where(
+                GoogleIdentity.provider == "google",
+                GoogleIdentity.provider_subject == google_sub,
+            )
+        )
+        if identity is not None and identity.user_id != user.id:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This Google account is already linked to another SamadhanSetu account.",
+            )
+        existing_identity = session.scalar(
+            select(GoogleIdentity).where(
+                GoogleIdentity.provider == "google",
+                GoogleIdentity.user_id == user.id,
+            )
+        )
+        if existing_identity is not None and existing_identity.provider_subject != google_sub:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="A different Google account is already linked to this account.",
+            )
+        if identity is None:
+            session.add(
+                GoogleIdentity(
+                    user_id=user.id,
+                    provider="google",
+                    provider_subject=google_sub,
+                    provider_email=google_email,
+                )
+            )
+            session.add(
+                AuditLog(
+                    actor="SYSTEM",
+                    actor_user_id=user.id,
+                    action_type="GOOGLE_IDENTITY_LINKED",
+                    affected_record=user.email,
+                    reasoning_summary="Authenticated user linked a verified Google identity.",
+                )
+            )
+        try:
+            session.commit()
+        except IntegrityError as exc:
+            session.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This Google account or SamadhanSetu account already has a linked identity.",
+            ) from exc
+        return {
+            "status": "google_linked",
+            "email": google_email,
+        }
+
     # Case A: existing Google identity
     identity = session.scalar(
         select(GoogleIdentity).where(
@@ -452,6 +532,7 @@ async def handle_google_callback(
         provider_email=google_email,
         provider_name=google_name,
         provider_email_verified=google_email_verified,
+        flow_type="REGISTRATION",
         oauth_state_hash=_hash_state(state),
         nonce_hash=oauth_state.nonce_hash,
         token_hash=_hash_state(raw_token),
@@ -518,6 +599,8 @@ def complete_google_registration(
         password_hash=hash_password(req.password),
         full_name=req.full_name.strip(),
         phone_number=req.phone_number,
+        designation=req.designation,
+        employee_id=req.employee_id,
         role=selected_role,
         department_id=dept_id,
         preferred_language=req.preferred_language,

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
@@ -79,6 +79,8 @@ export function AuthPortal() {
   const [regConfirmPassword, setRegConfirmPassword] = useState("");
   const [showRegPassword, setShowRegPassword] = useState(false);
   const [departmentId, setDepartmentId] = useState("");
+  const [designation, setDesignation] = useState("");
+  const [employeeId, setEmployeeId] = useState("");
   const [departments, setDepartments] = useState<DepartmentOption[]>([]);
   const [agreedTerms, setAgreedTerms] = useState(true);
   const [showTermsModal, setShowTermsModal] = useState(false);
@@ -88,24 +90,80 @@ export function AuthPortal() {
   const [notice, setNotice] = useState<string | null>(null);
   const [canSwitchToCitizen, setCanSwitchToCitizen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const oauthCallbackHandled = useRef(false);
 
   const normalizeMobile = (val: string) => val.replace(/\D/g, "").slice(0, 10);
 
-  // Handle Google OAuth callback hash
+  // Keep the short-lived Google onboarding token through refreshes in this tab only.
   useEffect(() => {
-    if (!window.location.hash.startsWith("#google_")) return;
+    if (oauthCallbackHandled.current) return;
+    oauthCallbackHandled.current = true;
+    const pendingKey = "samadhan_pending_google_registration";
+    const linkReturnKey = "samadhan_google_link_return";
+    const linkNoticeKey = "samadhan_google_link_notice";
+    const hash = window.location.hash;
 
-    const params = new URLSearchParams(window.location.hash.slice(1));
-    window.history.replaceState({}, document.title, `${window.location.pathname}${window.location.search}`);
+    if (!hash.startsWith("#google_")) {
+      const saved = window.sessionStorage.getItem(pendingKey);
+      if (saved) {
+        try {
+          const pending = JSON.parse(saved) as {
+            token?: string;
+            email?: string;
+            fullName?: string;
+          };
+          if (!pending.token || !pending.email) throw new Error("Invalid onboarding state.");
+          setPendingToken(pending.token);
+          setGoogleEmail(pending.email);
+          setFullName(pending.fullName || "");
+        } catch {
+          window.sessionStorage.removeItem(pendingKey);
+          setNotice("Google setup expired. Click Continue with Google to start again.");
+        }
+      }
+      return;
+    }
+
+    const params = new URLSearchParams(hash.slice(1));
+    window.history.replaceState(
+      {},
+      document.title,
+      `${window.location.pathname}${window.location.search}`
+    );
+
+    const linkReturn = window.sessionStorage.getItem(linkReturnKey);
+    const safeLinkReturn =
+      linkReturn?.startsWith("/") && !linkReturn.startsWith("//") ? linkReturn : null;
+    const linkStatus = params.get("google_link_status");
+    if (linkStatus === "success") {
+      if (safeLinkReturn) {
+        window.sessionStorage.removeItem(linkReturnKey);
+        window.sessionStorage.setItem(
+          linkNoticeKey,
+          `Google account linked: ${params.get("google_link_email") || "verified account"}.`
+        );
+        router.replace(safeLinkReturn);
+      } else {
+        setNotice("Google account linked successfully. Return to your workspace.");
+      }
+      return;
+    }
 
     const googleError = params.get("google_error");
     if (googleError) {
+      if (safeLinkReturn) {
+        window.sessionStorage.removeItem(linkReturnKey);
+        window.sessionStorage.setItem(linkNoticeKey, googleError);
+        router.replace(safeLinkReturn);
+        return;
+      }
       setError(googleError);
       return;
     }
 
     const accessToken = params.get("google_access_token");
     if (accessToken) {
+      window.sessionStorage.removeItem(pendingKey);
       const refreshToken = params.get("google_refresh_token");
       setStoredToken(accessToken);
       setStoredRefreshToken(refreshToken);
@@ -125,10 +183,20 @@ export function AuthPortal() {
     const tok = params.get("google_pending_registration_token");
     const verifiedEmail = params.get("google_email");
     if (tok && verifiedEmail) {
+      window.sessionStorage.setItem(
+        pendingKey,
+        JSON.stringify({
+          token: tok,
+          email: verifiedEmail,
+          fullName: params.get("google_name") || "",
+        })
+      );
       setPendingToken(tok);
       setGoogleEmail(verifiedEmail);
       setFullName(params.get("google_name") || "");
       setSelectedRole("CITIZEN");
+      setDesignation("");
+      setEmployeeId("");
       setError(null);
       setNotice(null);
     }
@@ -138,6 +206,9 @@ export function AuthPortal() {
     const params = new URLSearchParams(window.location.search);
     if (params.get("status") === "official-pending") {
       setNotice("Your official-access request is pending approval. Sign in again after it is reviewed.");
+      window.history.replaceState({}, document.title, window.location.pathname);
+    } else if (params.get("password-reset") === "success") {
+      setNotice("Your password has been reset. Sign in with your new password.");
       window.history.replaceState({}, document.title, window.location.pathname);
     }
   }, []);
@@ -258,6 +329,8 @@ export function AuthPortal() {
         full_name: fullName.trim(),
         role: selectedRole,
         department_id: selectedRole !== "CITIZEN" ? departmentId : undefined,
+        designation: selectedRole !== "CITIZEN" ? designation.trim() || undefined : undefined,
+        employee_id: selectedRole !== "CITIZEN" ? employeeId.trim() || undefined : undefined,
         phone_number: mobile,
         preferred_language: "en",
         password: regPassword,
@@ -265,6 +338,7 @@ export function AuthPortal() {
       });
 
       if (res.pending_approval) {
+        window.sessionStorage.removeItem("samadhan_pending_google_registration");
         setPendingToken(null);
         setRegPassword("");
         setRegConfirmPassword("");
@@ -276,6 +350,7 @@ export function AuthPortal() {
         return;
       }
 
+      window.sessionStorage.removeItem("samadhan_pending_google_registration");
       setSession(res.access_token, res.user, res.refresh_token);
       router.push(routeForRole(res.user.role));
     } catch (err) {
@@ -452,6 +527,15 @@ export function AuthPortal() {
                       {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                     </button>
                   </div>
+                  <div className="mt-1 text-right">
+                    <button
+                      type="button"
+                      onClick={() => router.push("/forgot-password")}
+                      className="text-xs font-medium text-slate-600 hover:text-slate-900 hover:underline"
+                    >
+                      Forgot password?
+                    </button>
+                  </div>
                 </div>
 
                 <button
@@ -541,6 +625,15 @@ export function AuthPortal() {
                       className="absolute right-3 top-1/2 -translate-y-1/2 text-[#9a9387] hover:text-[#3f3b36]"
                     >
                       {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                  <div className="mt-1 text-right">
+                    <button
+                      type="button"
+                      onClick={() => router.push("/forgot-password")}
+                      className="text-xs font-medium text-[#8a8275] hover:text-[#b95c2b] hover:underline"
+                    >
+                      Forgot password?
                     </button>
                   </div>
                 </div>
@@ -716,6 +809,37 @@ export function AuthPortal() {
                       </option>
                     ))}
                   </select>
+                </div>
+              )}
+
+              {selectedRole !== "CITIZEN" && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-700">
+                      Designation <span className="text-slate-400">(optional)</span>
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={120}
+                      value={designation}
+                      onChange={(e) => setDesignation(e.target.value)}
+                      placeholder="e.g. Junior Engineer"
+                      className={INPUT_BASE}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-700">
+                      Employee ID <span className="text-slate-400">(optional)</span>
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={80}
+                      value={employeeId}
+                      onChange={(e) => setEmployeeId(e.target.value)}
+                      placeholder="Your official ID"
+                      className={INPUT_BASE}
+                    />
+                  </div>
                 </div>
               )}
 

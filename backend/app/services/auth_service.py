@@ -153,6 +153,8 @@ def register_official(session: Session, req: OfficialRegisterRequest) -> Officia
         password_hash=hash_password(req.password),
         full_name=req.full_name.strip(),
         phone_number=req.phone_number,
+        designation=req.designation,
+        employee_id=req.employee_id,
         role=req.role,
         department_id=department.department_id,
         preferred_language="en",
@@ -219,6 +221,8 @@ def _account_item(user: User, department_name: str) -> OfficialAccountItem:
         email=user.email,
         full_name=user.full_name,
         phone_number=user.phone_number,
+        designation=user.designation,
+        employee_id=user.employee_id,
         role=user.role,  # type: ignore[arg-type]
         department_id=user.department_id or "",
         department_name=department_name,
@@ -312,6 +316,8 @@ def switch_pending_official_to_citizen(
     previous_dept = user.department_id
     user.role = "CITIZEN"
     user.department_id = None
+    user.designation = None
+    user.employee_id = None
     user.account_status = "APPROVED"
     session.add(
         AuditLog(
@@ -350,6 +356,8 @@ def request_official_upgrade(
 
     user.role = req.role
     user.department_id = department.department_id
+    user.designation = req.designation
+    user.employee_id = req.employee_id
     user.account_status = "PENDING"
     now = datetime.now(timezone.utc)
     for row in session.scalars(
