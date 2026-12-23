@@ -260,7 +260,7 @@ def test_routine_auto_route_duplicate_cluster_notifications_and_work_order_idemp
 
     monkeypatch.setattr(IntakeAgent, "extract_draft", _mock_high_conf_extract)
 
-    # Routine, high-confidence C001 complaints may auto-resolve; citizen feedback can dispute them later.
+    # 1. Routine physical C001 pothole complaint auto-routes and creates a work order.
     d1 = client.post(
         "/api/v1/grievances/intake-draft",
         data={"text": "Large potholes near Bhokar Bus Stand main road.", "language_hint": "en"},
@@ -273,8 +273,8 @@ def test_routine_auto_route_duplicate_cluster_notifications_and_work_order_idemp
         headers=_auth_headers(citizen_token),
     )
     assert g1_res.status_code == 201
-    assert g1_res.json()["triage_status"] == "ROUTED_AND_AUTO_RESOLVED"
-    assert g1_res.json()["grievance"]["status"] == "Resolved"
+    assert g1_res.json()["triage_status"] == "ROUTED_AND_WORK_ORDER_CREATED"
+    assert g1_res.json()["grievance"]["status"] == "In Progress"
     g1_id = g1_res.json()["grievance"]["id"]
     g1_code = g1_res.json()["grievance"]["tracking_code"]
 
@@ -323,7 +323,7 @@ def test_routine_auto_route_duplicate_cluster_notifications_and_work_order_idemp
     wo1 = client.post(
         "/api/v1/work-orders",
         json={
-            "grievance_id": g2_id,
+            "grievance_id": g1_id,
             "department_id": "D001",
             "idempotency_key": "manual-wo-unique-1",
             "summary": "Dispatch asphalt crew",
@@ -333,7 +333,7 @@ def test_routine_auto_route_duplicate_cluster_notifications_and_work_order_idemp
     wo2 = client.post(
         "/api/v1/work-orders",
         json={
-            "grievance_id": g2_id,
+            "grievance_id": g1_id,
             "department_id": "D001",
             "idempotency_key": "manual-wo-unique-1",
             "summary": "Dispatch asphalt crew",
