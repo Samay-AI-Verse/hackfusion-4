@@ -81,18 +81,47 @@ def test_routine_grievance_auto_routes_and_creates_mock_work_order() -> None:
         )
     )
 
-    assert out.status == "ROUTED_AND_AUTO_RESOLVED"
+    # Physical infrastructure (C001 pothole) must auto-route with work-order to 'In Progress', NOT auto-close!
+    assert out.status == "ROUTED_AND_WORK_ORDER_CREATED"
     assert out.policy_decision.assigned_department_id == "D001"
-    assert out.policy_decision.allow_auto_close is True
+    assert out.policy_decision.allow_auto_close is False
     action_types = {a.action_type for a in out.executed_actions}
     assert {
         "ASSIGN_DEPARTMENT",
         "CREATE_MOCK_WORK_ORDER",
-        "AUTO_RESOLVE_ROUTINE",
         "SEND_SIMULATED_NOTIFICATION",
     } == action_types
     assert any(a.actor == "AI_SYSTEM" for a in out.audit_events)
-    assert len(dispatcher.executed_records) == 4
+    assert len(dispatcher.executed_records) == 3
+
+    # Digital/advisory routine request (C022 crop advisory) may auto-resolve under AI_SYSTEM
+    out_digital = engine.run_triage(
+        TriageInput(
+            grievance_id="grv-digital-1",
+            tracking_code="GRV-LIVE-0002",
+            thread_id="thread-digital-1",
+            submission_timestamp=datetime(2026, 12, 18, 10, 5, tzinfo=timezone.utc),
+            extraction=IntakeExtraction(
+                detected_language="en",
+                original_text="Need crop seed advisory information in Bhokar.",
+                normalized_text_en="Need crop seed advisory information in Bhokar.",
+                ai_summary="Crop seed advisory request in Bhokar",
+                suggested_category_id="C022",
+                suggested_category_name="Agriculture",
+                suggested_subcategory="Agricultural extension service request",
+                broad_location_taluka="Bhokar",
+                broad_location_locality="Bhokar Town",
+                urgency="LOW",
+                sentiment="CALM",
+                confidence=0.93,
+                missing_fields=[],
+                confirmation_prompt_localized="Confirm?",
+                used_fallback=False,
+            ),
+        )
+    )
+    assert out_digital.status == "ROUTED_AND_AUTO_RESOLVED"
+    assert out_digital.policy_decision.allow_auto_close is True
 
 
 def test_sensitive_grievance_pauses_at_interrupt_and_resumes_with_human_decision() -> None:
