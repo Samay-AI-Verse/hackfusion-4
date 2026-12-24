@@ -105,7 +105,7 @@ class _GroqIntakePayload(BaseModel):
     )
     is_specific_locality: bool | None = Field(
         default=None,
-        description="True when citizen gave ANY neighborhood/nagar/colony/road/ward/landmark name (even with typos or alongside the taluka). False only for city/taluka-only or generic phrases like 'my street'.",
+        description="True when citizen gave ANY proper neighborhood/nagar/colony/road/ward/landmark name (even with typos or alongside the taluka). False for city/taluka-only OR generic/possessive phrases with no name (e.g. 'meree gali', 'mere area me', 'hamari gali', 'my street', 'here').",
     )
     citizen_provided_location: str | None = Field(
         default=None,
@@ -419,7 +419,7 @@ class IntakeAgent:
             "2. GEOGRAPHY: Valid jurisdiction talukas are: " + ", ".join(valid_talukas) + ". "
             "Set `broad_location_taluka` to the canonical English name from that list even if written in Devanagari or inside a phrase (e.g. 'aamba nager bk nanded' -> 'Nanded'). "
             "Set `is_specific_locality=true` for ANY neighborhood, nagar, colony, ward, road, market, chowk, vihar, bk/kh village, or landmark name (even with typos like 'aamba nager bk', 'sangvi bk'). "
-            "Set `is_specific_locality=false` and `broad_location_locality=null` ONLY when they gave solely the city/taluka name ('Nanded', 'nanded me he') or a generic phrase with no name ('hamri gali', 'my street').\n"
+            "Set `is_specific_locality=false` and `broad_location_locality=null` whenever they gave ONLY the city/taluka name ('Nanded', 'nanded me he') OR a generic/possessive phrase with NO proper place name ('meree gali', 'mere area me', 'hamari gali', 'amchya bhagat', 'my street', 'my lane', 'here'). NEVER copy 'Meree Gali' or 'My Street' into `broad_location_locality` or `citizen_provided_location`.\n"
             "3. DURATION & FACTS: Never hallucinate missing details. Set `is_concrete_duration=true` only for specific timeframes (e.g. '5 days', '2 weeks', 'since yesterday', 'kal se'); set `is_concrete_duration=false` and `duration_text=null` for vague phrases ('many days', 'bahut din').\n"
             "4. NATURAL CONVERSATION & CONTEXT:\n"
             "   - Obey <slot_checklist>: NEVER re-ask for information already confirmed (category, taluka, locality, duration, photo).\n"
@@ -652,10 +652,24 @@ class IntakeAgent:
                     return self._finalize_live_output(ext, handler, started_at, semantic_candidates, semantic_degraded, validation_errors)
 
                 # Step 3: Validate Category strictly against Active Category Master
+                # Never let a generic fallback C028 on a follow-up turn (e.g. "aamba nagar bk nanded, 3 days")
+                # overwrite an already-confirmed specific category like C004.
                 raw_cat_id = (parsed.suggested_category_id or "").strip()
-                if raw_cat_id and raw_cat_id in active_cat_map:
+                has_confirmed_non_generic = bool(
+                    slot_state.confirmed_category_id and slot_state.confirmed_category_id != "C028"
+                )
+                is_explicit_switch_to_c028 = bool(
+                    raw_cat_id == "C028"
+                    and parsed.correction_detected
+                    and parsed.certainty_category == "explicit"
+                )
+                if (
+                    raw_cat_id
+                    and raw_cat_id in active_cat_map
+                    and not (raw_cat_id == "C028" and has_confirmed_non_generic and not is_explicit_switch_to_c028)
+                ):
                     final_cat_id = raw_cat_id
-                elif slot_state.confirmed_category_id and not parsed.correction_detected:
+                elif slot_state.confirmed_category_id and (not parsed.correction_detected or raw_cat_id in ("", "C028")):
                     final_cat_id = slot_state.confirmed_category_id
                 else:
                     if raw_cat_id:
@@ -665,8 +679,9 @@ class IntakeAgent:
                 cat_obj = active_cat_map.get(final_cat_id)
                 final_cat_name = cat_obj.category if cat_obj else "District Coordination"
                 final_sub_label = cat_obj.subcategory if cat_obj else "Complaint routed to wrong department"
-                unmatched = bool(parsed.unmatched_category_flag) or (
-                    final_cat_id == "C028" and parsed.certainty_category != "explicit"
+                unmatched = (
+                    (bool(parsed.unmatched_category_flag) and not has_confirmed_non_generic)
+                    or (final_cat_id == "C028" and parsed.certainty_category != "explicit")
                 )
                 if raw_cat_id and raw_cat_id not in active_cat_map:
                     unmatched = True
@@ -694,7 +709,7 @@ class IntakeAgent:
                     preserved_taluka = slot_state.confirmed_taluka or llm_taluka
                     taluka_verified = bool(slot_state.confirmed_taluka) or llm_taluka_ok
 
-                # Only accept locality explicitly extracted by the LLM (never dump raw chat replies like "ha"/"yes" into locality!).
+                # Only accept locality explicitly marked specific by the LLM (when is_specific_locality is False, reject generic phrases like "meree gali" / "ha").
                 already_asked_locality = "broad_location_locality" in slot_state.missing_required_now
                 locality_rescued = False
                 llm_locality = (
