@@ -16,7 +16,13 @@ class RegisterRequest(BaseModel):
     email: EmailStr
     password: str = Field(min_length=8, max_length=128)
     full_name: str = Field(min_length=2, max_length=160)
+    phone_number: str | None = None
     preferred_language: Literal["en", "hi", "mr"] = "en"
+
+    @field_validator("phone_number")
+    @classmethod
+    def _clean_phone(cls, value: str | None) -> str | None:
+        return _normalize_indian_mobile(value) if value else None
 
     @field_validator("full_name")
     @classmethod
@@ -90,6 +96,11 @@ class OfficialAccountItem(BaseModel):
     department_name: str
     account_status: Literal["PENDING", "APPROVED", "REJECTED"]
     created_at: datetime
+
+
+class OfficerRosterItem(OfficialAccountItem):
+    active_cases: int = 0
+    resolved_cases: int = 0
 
 
 class LoginRequest(BaseModel):

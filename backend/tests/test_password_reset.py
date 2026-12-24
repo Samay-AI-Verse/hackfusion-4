@@ -70,6 +70,10 @@ def test_password_reset_is_single_use_revokes_sessions_and_hides_account_existen
         },
     )
     assert reset.status_code == 200
+    assert client.get(
+        "/api/v1/auth/me",
+        headers={"Authorization": f"Bearer {user_session['access_token']}"},
+    ).status_code == 401
     assert client.post(
         "/api/v1/auth/password/reset",
         json={

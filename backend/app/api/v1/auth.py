@@ -20,6 +20,7 @@ from app.schemas.auth import (
     GoogleLinkStatusResponse,
     LoginRequest,
     OfficialAccountItem,
+    OfficerRosterItem,
     OfficialRegisterRequest,
     OfficialRegistrationResponse,
     OfficialUpgradeRequest,
@@ -90,6 +91,19 @@ def officer_requests(
             detail="Department access is not configured.",
         )
     return auth_service.list_pending_officers(db, department.department_id)
+
+
+@router.get("/officers", response_model=list[OfficerRosterItem])
+def department_officers(
+    db: Session = Depends(get_db),
+    department: AuthenticatedUser = Depends(require_roles("DEPARTMENT")),
+) -> list[OfficerRosterItem]:
+    if department.department_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Department access is not configured.",
+        )
+    return auth_service.list_department_officers(db, department.department_id)
 
 
 @router.patch("/officer-requests/{account_id}", response_model=OfficialAccountItem)

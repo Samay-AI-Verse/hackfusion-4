@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 from app.core.config import BackendSettings, get_settings
 # pyrefly: ignore[missing-import]
-from database.schema import Grievance
+from database.schema import Grievance, User
 
 
 def _auth_headers(token: str) -> dict[str, str]:
@@ -37,18 +37,33 @@ def test_demo_login_blocked_in_production_and_when_disabled(client, test_setting
     app.dependency_overrides[get_settings] = lambda: test_settings
 
 
-def test_standard_auth_register_and_login_flow(client) -> None:
+def test_standard_auth_register_and_login_flow(client, db_session_factory) -> None:
     reg = client.post(
         "/api/v1/auth/register",
         json={
             "email": "meera.patil@example.com",
             "password": "StrongPassword#123",
             "full_name": "Meera Patil",
+            "phone_number": "9876543210",
             "preferred_language": "mr",
         },
     )
     assert reg.status_code == 201
     assert reg.json()["user"]["role"] == "CITIZEN"
+    with db_session_factory() as session:
+        user = session.query(User).filter_by(email="meera.patil@example.com").one()
+        assert user.phone_number == "9876543210"
+
+    invalid_mobile = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "invalid.mobile@example.com",
+            "password": "StrongPassword#123",
+            "full_name": "Invalid Mobile",
+            "phone_number": "123",
+        },
+    )
+    assert invalid_mobile.status_code == 422
 
     bad = client.post(
         "/api/v1/auth/login",
@@ -709,6 +724,16 @@ def test_department_and_officer_access_requires_two_level_approval(
     assert client.get(
         "/api/v1/auth/department-requests", headers=_auth_headers(dept_one_token)
     ).status_code == 403
+    roster = client.get(
+        "/api/v1/auth/officers", headers=_auth_headers(dept_one_token)
+    )
+    assert roster.status_code == 200
+    assert len(roster.json()) == 1
+    assert roster.json()[0]["id"] == officer_one["user"]["id"]
+    assert roster.json()[0]["designation"] == "Junior Engineer"
+    assert roster.json()[0]["employee_id"] == "PWD-1042"
+    assert roster.json()[0]["active_cases"] == 0
+    assert roster.json()[0]["resolved_cases"] == 0
 
     from samadhan_ai.contracts import IntakeDraftOutput, IntakeExtraction
     from samadhan_ai.nodes.intake_node import IntakeAgent
