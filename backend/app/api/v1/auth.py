@@ -7,6 +7,7 @@ from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import RedirectResponse
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import BackendSettings, get_settings
@@ -16,26 +17,25 @@ from app.schemas.auth import (
     AccessDecisionRequest,
     DemoLoginRequest,
     DepartmentOption,
+    GoogleLinkStatusResponse,
     LoginRequest,
     OfficialAccountItem,
+    OfficerRosterItem,
     OfficialRegisterRequest,
     OfficialRegistrationResponse,
     OfficialUpgradeRequest,
+    PasswordResetConfirmRequest,
+    PasswordResetRequest,
+    PasswordResetResponse,
     RegisterRequest,
     SwitchToCitizenRequest,
     TokenResponse,
     UserProfile,
 )
 from app.services import auth_service
-from fastapi import Request
-
-from app.schemas.auth import (
-    GoogleAuthStartResponse,
-    GoogleCompleteRegistrationRequest,
-    RefreshRequest,
-)
-from app.services import google_auth_service
-from database.schema import User
+from app.schemas.auth import GoogleAuthStartResponse, GoogleCompleteRegistrationRequest, RefreshRequest
+from app.services import google_auth_service, password_reset_service
+from database.schema import GoogleIdentity, User
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -93,6 +93,19 @@ def officer_requests(
     return auth_service.list_pending_officers(db, department.department_id)
 
 
+@router.get("/officers", response_model=list[OfficerRosterItem])
+def department_officers(
+    db: Session = Depends(get_db),
+    department: AuthenticatedUser = Depends(require_roles("DEPARTMENT")),
+) -> list[OfficerRosterItem]:
+    if department.department_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Department access is not configured.",
+        )
+    return auth_service.list_department_officers(db, department.department_id)
+
+
 @router.patch("/officer-requests/{account_id}", response_model=OfficialAccountItem)
 def decide_officer_request(
     account_id: uuid.UUID,
@@ -128,6 +141,25 @@ def request_official_upgrade(
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> OfficialRegistrationResponse:
     return auth_service.request_official_upgrade(db, user, req)
+
+
+@router.post("/password/forgot", response_model=PasswordResetResponse)
+def request_password_reset(
+    req: PasswordResetRequest,
+    db: Session = Depends(get_db),
+    settings: BackendSettings = Depends(get_settings),
+) -> PasswordResetResponse:
+    message = password_reset_service.request_password_reset(db, str(req.email), settings)
+    return PasswordResetResponse(message=message)
+
+
+@router.post("/password/reset", response_model=PasswordResetResponse)
+def confirm_password_reset(
+    req: PasswordResetConfirmRequest,
+    db: Session = Depends(get_db),
+) -> PasswordResetResponse:
+    password_reset_service.confirm_password_reset(db, req.token, req.password)
+    return PasswordResetResponse(message="Password reset successfully. You can now sign in.")
 
 
 @router.post("/demo-login", response_model=TokenResponse)
@@ -177,6 +209,47 @@ def google_start(
     return start
 
 
+@router.get("/google/link/status", response_model=GoogleLinkStatusResponse)
+def google_link_status(
+    db: Session = Depends(get_db),
+    user: AuthenticatedUser = Depends(get_current_user),
+) -> GoogleLinkStatusResponse:
+    if user.role == "ADMIN":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin Google linking is disabled.")
+    identity = db.scalar(
+        select(GoogleIdentity).where(
+            GoogleIdentity.provider == "google",
+            GoogleIdentity.user_id == user.id,
+        )
+    )
+    return GoogleLinkStatusResponse(
+        linked=identity is not None,
+        email=identity.provider_email if identity else None,
+    )
+
+
+@router.post("/google/link/start", response_model=GoogleAuthStartResponse)
+def google_link_start(
+    db: Session = Depends(get_db),
+    user: AuthenticatedUser = Depends(get_current_user),
+    settings: BackendSettings = Depends(get_settings),
+) -> GoogleAuthStartResponse:
+    if user.role == "ADMIN":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin Google linking is disabled.")
+    if not settings.google_client_id or not settings.google_client_secret:
+        raise HTTPException(status_code=503, detail="Google sign-in is not configured.")
+    start, state, nonce = google_auth_service.build_google_auth_start(settings)
+    google_auth_service.store_oauth_state(
+        db,
+        state,
+        nonce,
+        settings,
+        flow_type="LINK",
+        link_user_id=user.id,
+    )
+    return start
+
+
 @router.get("/google/callback")
 async def google_callback(
     code: str | None = None,
@@ -206,6 +279,14 @@ async def google_callback(
             {
                 "google_access_token": token.access_token,
                 "google_refresh_token": token.refresh_token or "",
+            },
+        )
+    if result["status"] == "google_linked":
+        return _google_frontend_redirect(
+            settings,
+            {
+                "google_link_status": "success",
+                "google_link_email": result["email"],
             },
         )
     return _google_frontend_redirect(

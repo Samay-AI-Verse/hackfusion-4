@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timedelta, timezone
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -23,13 +24,33 @@ from database.schema import (
 )
 from samadhan_ai.contracts import (
     ActionExecutionReceipt,
-    CategoryEmbeddingRecord,
-    CategoryMatchCandidate,
     CategoryPolicyRecord,
     DepartmentRecord,
     DuplicateCandidate,
     SimilarCaseMatch,
 )
+
+
+@dataclass(frozen=True)
+class CategoryEmbeddingRecord:
+    category_id: str
+    embedding: list[float]
+    embedding_model: str
+    embedding_version: str
+    content_hash: str
+    content_for_embedding: str
+
+
+@dataclass(frozen=True)
+class CategoryMatchCandidate:
+    category_id: str
+    category: str
+    subcategory: str
+    responsible_department: str
+    description: str | None
+    sensitive: bool
+    identity_hiding: bool
+    similarity_score: float
 
 
 class SqlAlchemyCategoryCatalogPort:
