@@ -3,7 +3,10 @@ import type {
   AttachmentItem,
   AuditLogItem,
   CategoryPolicyRecord,
+  DepartmentManagementDetail,
+  DepartmentManagementSummary,
   DepartmentRecord,
+  DepartmentStaffItem,
   GrievanceDetailResponse,
   GrievanceSummaryItem,
   GoogleAuthStartResponse,
@@ -329,6 +332,38 @@ export const api = {
   listSlaAlerts: () => apiFetch<SLAAlertItem[]>("/sla/alerts"),
   triggerSlaScan: () => apiFetch<{ alerts_created: number }>("/sla/scan", { method: "POST" }),
   listNotifications: () => apiFetch<NotificationItem[]>("/notifications"),
+  listDepartmentsManagement: () =>
+    apiFetch<DepartmentManagementSummary[]>("/departments/management"),
+  getDepartmentManagement: (departmentId: string) =>
+    apiFetch<DepartmentManagementDetail>(`/departments/${encodeURIComponent(departmentId)}/management`),
+  updateDepartmentConfig: (
+    departmentId: string,
+    body: {
+      department_name?: string;
+      service_scope?: string;
+      contact_email_demo?: string;
+      contact_channel?: string;
+      jurisdiction_talukas?: string[];
+      notes?: string;
+    }
+  ) =>
+    apiFetch<DepartmentRecord>(`/departments/${encodeURIComponent(departmentId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  updateDepartmentStaff: (
+    departmentId: string,
+    userId: string,
+    body: {
+      account_status?: "APPROVED" | "PENDING" | "REJECTED";
+      role?: "DEPARTMENT" | "OFFICER";
+      designation?: string;
+    }
+  ) =>
+    apiFetch<DepartmentStaffItem>(
+      `/departments/${encodeURIComponent(departmentId)}/staff/${encodeURIComponent(userId)}`,
+      { method: "PATCH", body: JSON.stringify(body) }
+    ),
   markNotificationRead: (id: string) =>
     apiFetch<NotificationItem>(`/notifications/${id}/read`, { method: "PATCH" }),
   getAnalytics: () => apiFetch<AnalyticsOverviewResponse>("/analytics/overview"),

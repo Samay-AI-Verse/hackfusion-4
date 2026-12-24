@@ -98,6 +98,45 @@ def test_google_oauth_first_registration_flow(client, db_session_factory, monkey
         assert session.query(google_auth_service.GoogleIdentity).count() == 1
 
 
+def test_google_mobile_sign_in_creates_verified_citizen_account(client, db_session_factory, monkeypatch) -> None:
+    settings = _google_settings()
+    client.app.dependency_overrides[get_settings] = lambda: settings
+
+    async def fetch_certs() -> dict:
+        return {}
+
+    def verify_id_token(id_token: str, audience: str, nonce_hash: str | None, _certs: dict):
+        assert id_token == "native-google-id-token"
+        assert audience == settings.google_client_id
+        assert nonce_hash is None
+        return {
+            "sub": "native-google-subject",
+            "email": "native.citizen@example.com",
+            "email_verified": True,
+            "name": "Native Citizen",
+        }
+
+    monkeypatch.setattr(google_auth_service, "_fetch_google_certs", fetch_certs)
+    monkeypatch.setattr(google_auth_service, "_verify_id_token", verify_id_token)
+
+    response = client.post(
+        "/api/v1/auth/google/mobile",
+        json={"id_token": "native-google-id-token"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["user"]["email"] == "native.citizen@example.com"
+    assert body["user"]["full_name"] == "Native Citizen"
+    assert body["user"]["role"] == "CITIZEN"
+    assert body["access_token"]
+    assert body["refresh_token"]
+
+    with db_session_factory() as session:
+        identity = session.query(google_auth_service.GoogleIdentity).one()
+        assert identity.provider_subject == "native-google-subject"
+
+
 def _start_and_callback_google(client, monkeypatch, email: str, sub: str, name: str = "Test User") -> tuple[str, dict]:
     settings = _google_settings()
     client.app.dependency_overrides[get_settings] = lambda: settings

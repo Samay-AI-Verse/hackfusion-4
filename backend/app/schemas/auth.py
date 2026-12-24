@@ -149,6 +149,10 @@ class GoogleAuthStartResponse(BaseModel):
     authorization_url: str
 
 
+class GoogleMobileSignInRequest(BaseModel):
+    id_token: str = Field(min_length=1, max_length=8192)
+
+
 class GoogleCompleteRegistrationRequest(OfficialVerificationFields):
     pending_registration_token: str = Field(min_length=16, max_length=256)
     full_name: str = Field(min_length=2, max_length=160)

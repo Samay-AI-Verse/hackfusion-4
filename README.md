@@ -75,7 +75,7 @@ samadhan-setu/
 
 | Domain | Endpoints | Description |
 | :--- | :--- | :--- |
-| **Authentication & Access** | `POST /auth/register`, `POST /auth/register-official`, `POST /auth/login`, `GET /auth/me`, `GET /auth/department-requests`, `PATCH /auth/department-requests/{id}`, `GET /auth/officer-requests`, `PATCH /auth/officer-requests/{id}` | Citizen, Department, Officer, and Admin roles; department access is approved by Admin, officer access by its Department |
+| **Authentication & Access** | `POST /auth/register`, `POST /auth/register-official`, `POST /auth/login`, `POST /auth/google/mobile`, `GET /auth/me`, `GET /auth/department-requests`, `PATCH /auth/department-requests/{id}`, `GET /auth/officer-requests`, `PATCH /auth/officer-requests/{id}` | Citizen, Department, Officer, and Admin roles; department access is approved by Admin, officer access by its Department |
 | **Catalog & Policy** | `GET /categories`, `PATCH /categories/{category_id}`, `GET /departments` | Category Master policies, SLAs, and department directory |
 | **Intake & Attachments** | `POST /grievances/intake-draft`, `POST /grievances/attachments`, `GET /grievances/attachments/{id}`, `POST /grievances` | Guardrailed multi-turn chat intake, raw photo evidence upload (non-AI), and grievance submission |
 | **Tracking & Feedback** | `GET /grievances/my`, `GET /grievances/track/{tracking_code}`, `POST /grievances/{id}/feedback` | Citizen history, public tracker, resolution confirmation or dispute-reopen loop |
@@ -121,6 +121,8 @@ Populate `infrastructure/.env` with:
 5. Set `GOOGLE_REDIRECT_URI` to the exact redirect URI registered in Google Cloud Console. Set `GOOGLE_FRONTEND_REDIRECT_URI=http://localhost:3000/login` (or your deployed login URL).
 
 This login flow uses Google OAuth/OpenID Connect and does **not** need a Google API key. Google sign-in is optional; citizen email/password login remains available.
+
+For native mobile sign-in, configure Android/iOS OAuth clients for the app identifiers and signing configuration. Set `GOOGLE_SERVER_CLIENT_ID` in the Flutter build to the same Web application client ID configured as backend `GOOGLE_CLIENT_ID`. The app posts the native ID token to `POST /api/v1/auth/google/mobile`; the backend verifies it and issues a normal session. New users become Citizens; a verified email may link an eligible existing account. Admin, pending, and inactive accounts are denied. Never put `GOOGLE_CLIENT_SECRET` in the app.
 
 > If your host machine already runs a local PostgreSQL instance on port `5432`, set `POSTGRES_PORT=5434` (and `@localhost:5434` in `DATABASE_URL` / `SYNC_DATABASE_URL` / `CHECKPOINTER_DATABASE_URL`) in `infrastructure/.env`.
 

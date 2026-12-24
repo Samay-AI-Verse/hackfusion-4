@@ -241,7 +241,7 @@ async def _fetch_google_certs() -> dict[str, Any]:
 def _verify_id_token(
     id_token: str,
     expected_audience: str,
-    expected_nonce_hash: str,
+    expected_nonce_hash: str | None,
     certs: dict[str, Any],
 ) -> dict[str, Any]:
     """Verify Google ID token signature, issuer, audience, expiry, nonce, verified email.
@@ -270,7 +270,9 @@ def _verify_id_token(
         if issuer not in GOOGLE_ISSUERS:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid Google token issuer.")
         nonce = payload.get("nonce")
-        if not isinstance(nonce, str) or not hmac.compare_digest(_hash_state(nonce), expected_nonce_hash):
+        if expected_nonce_hash is not None and (
+            not isinstance(nonce, str) or not hmac.compare_digest(_hash_state(nonce), expected_nonce_hash)
+        ):
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid OAuth nonce.")
         if not payload.get("email_verified"):
             raise HTTPException(
@@ -309,7 +311,9 @@ def _verify_id_token(
         except JWTError as exc:
             raise _id_token_verification_error(exc) from exc
         nonce = payload.get("nonce")
-        if not isinstance(nonce, str) or not hmac.compare_digest(_hash_state(nonce), expected_nonce_hash):
+        if expected_nonce_hash is not None and (
+            not isinstance(nonce, str) or not hmac.compare_digest(_hash_state(nonce), expected_nonce_hash)
+        ):
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid OAuth nonce.")
         if not payload.get("email_verified"):
             raise HTTPException(
@@ -319,6 +323,117 @@ def _verify_id_token(
         if not payload.get("sub"):
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Google subject missing.")
         return payload
+
+
+async def authenticate_google_mobile(
+    session: Session,
+    id_token: str,
+    settings: BackendSettings,
+) -> TokenResponse:
+    """Verify a native Google ID token and authenticate or create a citizen account."""
+    if not settings.google_client_id:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Google sign-in is not configured.")
+
+    certs: dict[str, Any] = {}
+    try:
+        # pyrefly: ignore[missing-import]
+        import google.auth  # noqa: F401
+    except ImportError:
+        certs = await _fetch_google_certs()
+
+    payload = _verify_id_token(id_token, settings.google_client_id, None, certs)
+    google_sub = payload["sub"]
+    google_email = payload["email"].strip().lower()
+    google_name = (payload.get("name") or "").strip()
+
+    identity = session.scalar(
+        select(GoogleIdentity).where(
+            GoogleIdentity.provider == "google",
+            GoogleIdentity.provider_subject == google_sub,
+        )
+    )
+    user = session.get(User, identity.user_id) if identity is not None else None
+
+    if user is None:
+        user = session.scalar(select(User).where(User.email == google_email))
+        if user is not None:
+            if user.role == "ADMIN":
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Admin accounts must sign in using email and password.",
+                )
+            if user.account_status == "PENDING":
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Your account is pending approval. Please wait for it to be reviewed.",
+                )
+            if user.account_status != "APPROVED":
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This account is not active.")
+            session.add(
+                GoogleIdentity(
+                    user_id=user.id,
+                    provider="google",
+                    provider_subject=google_sub,
+                    provider_email=google_email,
+                )
+            )
+            action_type = "GOOGLE_IDENTITY_LINKED"
+            reason = "Verified native Google identity linked to an existing SamadhanSetu account."
+        else:
+            user = User(
+                email=google_email,
+                password_hash=hash_password(secrets.token_urlsafe(48)),
+                full_name=google_name or google_email,
+                role="CITIZEN",
+                department_id=None,
+                preferred_language="en",
+                is_demo_account=False,
+            )
+            session.add(user)
+            session.flush()
+            session.add(
+                GoogleIdentity(
+                    user_id=user.id,
+                    provider="google",
+                    provider_subject=google_sub,
+                    provider_email=google_email,
+                )
+            )
+            action_type = "GOOGLE_ACCOUNT_CREATED"
+            reason = "New citizen account created from a verified native Google identity."
+
+        session.add(
+            AuditLog(
+                actor="SYSTEM",
+                actor_user_id=user.id,
+                action_type=action_type,
+                affected_record=google_email,
+                reasoning_summary=reason,
+            )
+        )
+        try:
+            session.commit()
+        except IntegrityError as exc:
+            session.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This Google account is already linked. Please retry sign-in.",
+            ) from exc
+        session.refresh(user)
+    elif user.role == "ADMIN":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin accounts must sign in using email and password.",
+        )
+    elif user.account_status == "PENDING":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your account is pending approval. Please wait for it to be reviewed.",
+        )
+    elif user.account_status != "APPROVED":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This account is not active.")
+
+    return _token_response(user, settings, session)
 
 
 # ---------------------------------------------------------------------------

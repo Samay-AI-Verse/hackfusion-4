@@ -18,6 +18,7 @@ from app.schemas.auth import (
     DemoLoginRequest,
     DepartmentOption,
     GoogleLinkStatusResponse,
+    GoogleMobileSignInRequest,
     LoginRequest,
     OfficialAccountItem,
     OfficerRosterItem,
@@ -207,6 +208,15 @@ def google_start(
     start, state, nonce = google_auth_service.build_google_auth_start(settings)
     google_auth_service.store_oauth_state(db, state, nonce, settings)
     return start
+
+
+@router.post("/google/mobile", response_model=TokenResponse)
+async def google_mobile_sign_in(
+    req: GoogleMobileSignInRequest,
+    db: Session = Depends(get_db),
+    settings: BackendSettings = Depends(get_settings),
+) -> TokenResponse:
+    return await google_auth_service.authenticate_google_mobile(db, req.id_token, settings)
 
 
 @router.get("/google/link/status", response_model=GoogleLinkStatusResponse)
