@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
@@ -9,6 +11,7 @@ from app.core.config import BackendSettings, get_settings
 from app.core.database import get_db
 from app.core.security import AuthenticatedUser, get_current_user, require_roles
 from app.repositories.ai_ports import (
+    CategoryEmbeddingRecord,
     PgCategorySearchPort,
     SqlAlchemyCategoryCatalogPort,
     SqlAlchemyDepartmentDirectoryPort,
@@ -17,21 +20,53 @@ from app.schemas.grievances import CategoryCreateRequest, CategoryUpdateRequest
 from app.services.engine_factory import get_shared_encoder
 from database.schema import AuditLog, Department, GrievanceCategory
 from samadhan_ai.contracts import CategoryPolicyRecord, DepartmentRecord
-from samadhan_ai.rag.category_classifier import SemanticCategoryClassifier
 
 router = APIRouter(tags=["Catalog & Policies"])
 
 
 def _sync_category_index(db: Session, settings: BackendSettings) -> int:
-    classifier = SemanticCategoryClassifier(
-        encoder=get_shared_encoder(settings),
-        model_name=settings.embedding_model,
-        expected_dim=settings.embedding_dim,
-        category_search_port=PgCategorySearchPort(db),
-    )
     cats = SqlAlchemyCategoryCatalogPort(db).list_categories(active_only=True)
     depts = SqlAlchemyDepartmentDirectoryPort(db).list_departments()
-    return classifier.sync_categories(cats, departments=depts)
+    departments_by_id = {department.department_id: department for department in depts}
+    index = PgCategorySearchPort(db)
+    existing = index.get_category_embedding_metadata()
+    encoder = get_shared_encoder(settings)
+    records: list[CategoryEmbeddingRecord] = []
+
+    for category in cats:
+        department = departments_by_id.get(category.responsible_department_id)
+        content = " ".join(
+            part.strip()
+            for part in (
+                category.category,
+                category.subcategory,
+                category.description or "",
+                category.policy_note,
+                category.responsible_department,
+                department.service_scope if department else "",
+            )
+            if part and part.strip()
+        )
+        content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        metadata = (content_hash, settings.embedding_model, "v1")
+        if existing.get(category.category_id) == metadata:
+            continue
+        embedding = encoder.encode_one(content)
+        if len(embedding) != settings.embedding_dim:
+            raise ValueError(
+                f"Category embedding dimension mismatch: expected {settings.embedding_dim}, got {len(embedding)}."
+            )
+        records.append(
+            CategoryEmbeddingRecord(
+                category_id=category.category_id,
+                embedding=embedding,
+                embedding_model=settings.embedding_model,
+                embedding_version="v1",
+                content_hash=content_hash,
+                content_for_embedding=content,
+            )
+        )
+    return index.upsert_category_embeddings(records)
 
 
 @router.get("/categories", response_model=list[CategoryPolicyRecord])

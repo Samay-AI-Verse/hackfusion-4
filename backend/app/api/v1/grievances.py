@@ -43,7 +43,7 @@ async def create_intake_draft(
     audio_file: Optional[UploadFile] = File(default=None),
     image_file: Optional[UploadFile] = File(default=None),
     db: Session = Depends(get_db),
-    actor: AuthenticatedUser = Depends(require_roles("CITIZEN", "ADMIN")),
+    actor: AuthenticatedUser = Depends(require_roles("CITIZEN", "DEPARTMENT", "OFFICER", "ADMIN")),
     settings: BackendSettings = Depends(get_settings),
 ) -> IntakeDraftResponse:
     audio_bytes: bytes | None = None
@@ -89,7 +89,7 @@ async def create_intake_draft(
 @router.get("/drafts/active", response_model=IntakeDraftResponse | None)
 def get_active_draft(
     db: Session = Depends(get_db),
-    actor: AuthenticatedUser = Depends(require_roles("CITIZEN", "ADMIN")),
+    actor: AuthenticatedUser = Depends(require_roles("CITIZEN", "DEPARTMENT", "OFFICER", "ADMIN")),
     settings: BackendSettings = Depends(get_settings),
 ) -> IntakeDraftResponse | None:
     return grievance_service.get_active_draft(db, actor, settings)
@@ -99,7 +99,7 @@ def get_active_draft(
 def cancel_active_draft(
     draft_id: uuid.UUID,
     db: Session = Depends(get_db),
-    actor: AuthenticatedUser = Depends(require_roles("CITIZEN", "ADMIN")),
+    actor: AuthenticatedUser = Depends(require_roles("CITIZEN", "DEPARTMENT", "OFFICER", "ADMIN")),
 ) -> dict[str, str]:
     return grievance_service.cancel_draft(db, draft_id, actor)
 
@@ -110,7 +110,7 @@ async def upload_attachment(
     draft_id: Optional[uuid.UUID] = Form(default=None),
     grievance_id: Optional[uuid.UUID] = Form(default=None),
     db: Session = Depends(get_db),
-    actor: AuthenticatedUser = Depends(require_roles("CITIZEN", "ADMIN")),
+    actor: AuthenticatedUser = Depends(require_roles("CITIZEN", "DEPARTMENT", "OFFICER", "ADMIN")),
     settings: BackendSettings = Depends(get_settings),
 ) -> AttachmentItem:
     raw = await file.read()
@@ -140,7 +140,7 @@ def get_attachment(
 def submit_grievance(
     req: CreateGrievanceRequest,
     db: Session = Depends(get_db),
-    actor: AuthenticatedUser = Depends(require_roles("CITIZEN", "ADMIN")),
+    actor: AuthenticatedUser = Depends(require_roles("CITIZEN", "DEPARTMENT", "OFFICER", "ADMIN")),
     settings: BackendSettings = Depends(get_settings),
 ) -> CreateGrievanceResponse:
     return grievance_service.submit_grievance(db, actor, req, settings)
@@ -152,7 +152,7 @@ def my_grievances(
     db: Session = Depends(get_db),
     actor: AuthenticatedUser = Depends(get_current_user),
 ) -> list[GrievanceSummaryItem]:
-    return grievance_service.list_grievances(db, actor, status_filter=status_filter)
+    return grievance_service.list_grievances(db, actor, status_filter=status_filter, mine_only=True)
 
 
 @router.get("/track/{tracking_code}", response_model=PublicTrackResponse)
@@ -268,6 +268,6 @@ def submit_feedback(
     grievance_id: uuid.UUID,
     req: CitizenFeedbackRequest,
     db: Session = Depends(get_db),
-    actor: AuthenticatedUser = Depends(require_roles("CITIZEN", "ADMIN")),
+    actor: AuthenticatedUser = Depends(require_roles("CITIZEN", "DEPARTMENT", "OFFICER", "ADMIN")),
 ) -> GrievanceSummaryItem:
     return grievance_service.record_citizen_feedback(db, grievance_id, req, actor)

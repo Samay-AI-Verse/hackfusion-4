@@ -11,11 +11,12 @@ import bcrypt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError, jwt
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import BackendSettings, get_settings
 from app.core.database import get_db
-from database.schema import User
+from database.schema import User, UserSession
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -29,6 +30,7 @@ class AuthenticatedUser:
     department_id: str | None
     preferred_language: str
     account_status: str = "APPROVED"
+    session_id: uuid.UUID | None = None
 
 
 def hash_password(plain_password: str) -> str:
@@ -45,6 +47,7 @@ def verify_password(plain_password: str, password_hash: str) -> bool:
 def create_access_token(
     user: AuthenticatedUser,
     settings: BackendSettings,
+    session_id: uuid.UUID,
     expires_delta: timedelta | None = None,
 ) -> str:
     expire = datetime.now(timezone.utc) + (
@@ -58,6 +61,7 @@ def create_access_token(
         "department_id": user.department_id,
         "preferred_language": user.preferred_language,
         "account_status": user.account_status,
+        "sid": str(session_id),
         "exp": expire,
     }
     return jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
@@ -74,6 +78,7 @@ def decode_access_token(token: str, settings: BackendSettings) -> AuthenticatedU
             department_id=payload.get("department_id"),
             preferred_language=payload.get("preferred_language", "en"),
             account_status=payload.get("account_status", "APPROVED"),
+            session_id=uuid.UUID(payload["sid"]),
         )
     except (JWTError, KeyError, ValueError) as exc:
         raise HTTPException(
@@ -93,6 +98,24 @@ def get_current_user(
             detail="Authentication credentials were not provided.",
         )
     token_user = decode_access_token(credentials.credentials, settings)
+    if token_user.session_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="This session is no longer active. Please sign in again.",
+        )
+    user_session = db.scalar(
+        select(UserSession).where(
+            UserSession.id == token_user.session_id,
+            UserSession.user_id == token_user.id,
+            UserSession.revoked_at.is_(None),
+            UserSession.expires_at > datetime.now(timezone.utc),
+        )
+    )
+    if user_session is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="This session is no longer active. Please sign in again.",
+        )
     user = db.get(User, token_user.id)
     if user is None:
         raise HTTPException(

@@ -16,7 +16,13 @@ class RegisterRequest(BaseModel):
     email: EmailStr
     password: str = Field(min_length=8, max_length=128)
     full_name: str = Field(min_length=2, max_length=160)
+    phone_number: str | None = None
     preferred_language: Literal["en", "hi", "mr"] = "en"
+
+    @field_validator("phone_number")
+    @classmethod
+    def _clean_phone(cls, value: str | None) -> str | None:
+        return _normalize_indian_mobile(value) if value else None
 
     @field_validator("full_name")
     @classmethod
@@ -36,7 +42,18 @@ def _normalize_indian_mobile(value: str) -> str:
     return digits
 
 
-class OfficialRegisterRequest(BaseModel):
+class OfficialVerificationFields(BaseModel):
+    designation: str | None = Field(default=None, max_length=120)
+    employee_id: str | None = Field(default=None, max_length=80)
+
+    @field_validator("designation", "employee_id")
+    @classmethod
+    def _clean_optional_text(cls, value: str | None) -> str | None:
+        cleaned = value.strip() if value else None
+        return cleaned or None
+
+
+class OfficialRegisterRequest(OfficialVerificationFields):
     email: EmailStr
     password: str = Field(min_length=8, max_length=128)
     full_name: str = Field(min_length=2, max_length=160)
@@ -72,11 +89,18 @@ class OfficialAccountItem(BaseModel):
     email: str
     full_name: str
     phone_number: str | None
+    designation: str | None = None
+    employee_id: str | None = None
     role: Literal["DEPARTMENT", "OFFICER"]
     department_id: str
     department_name: str
     account_status: Literal["PENDING", "APPROVED", "REJECTED"]
     created_at: datetime
+
+
+class OfficerRosterItem(OfficialAccountItem):
+    active_cases: int = 0
+    resolved_cases: int = 0
 
 
 class LoginRequest(BaseModel):
@@ -125,7 +149,7 @@ class GoogleAuthStartResponse(BaseModel):
     authorization_url: str
 
 
-class GoogleCompleteRegistrationRequest(BaseModel):
+class GoogleCompleteRegistrationRequest(OfficialVerificationFields):
     pending_registration_token: str = Field(min_length=16, max_length=256)
     full_name: str = Field(min_length=2, max_length=160)
     role: Literal["CITIZEN", "DEPARTMENT", "OFFICER"] = "CITIZEN"
@@ -171,10 +195,37 @@ class SwitchToCitizenRequest(BaseModel):
         return cleaned
 
 
-class OfficialUpgradeRequest(BaseModel):
+class OfficialUpgradeRequest(OfficialVerificationFields):
     role: Literal["DEPARTMENT", "OFFICER"]
     department_id: str = Field(min_length=1, max_length=16)
 
 
 class RefreshRequest(BaseModel):
     refresh_token: str = Field(min_length=16, max_length=512)
+
+
+class PasswordResetRequest(BaseModel):
+    email: EmailStr
+
+
+class PasswordResetConfirmRequest(BaseModel):
+    token: str = Field(min_length=32, max_length=256)
+    password: str = Field(min_length=8, max_length=128)
+    confirm_password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("confirm_password")
+    @classmethod
+    def _passwords_match(cls, value: str, info):
+        password = info.data.get("password")
+        if password is not None and value != password:
+            raise ValueError("Passwords do not match.")
+        return value
+
+
+class PasswordResetResponse(BaseModel):
+    message: str
+
+
+class GoogleLinkStatusResponse(BaseModel):
+    linked: bool
+    email: str | None = None

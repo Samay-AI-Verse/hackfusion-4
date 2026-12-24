@@ -6,13 +6,12 @@ import uuid
 
 from datetime import datetime, timezone
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import BackendSettings
 from app.core.security import (
     AuthenticatedUser,
-    create_access_token,
     hash_password,
     verify_password,
 )
@@ -21,6 +20,7 @@ from app.schemas.auth import (
     DepartmentOption,
     LoginRequest,
     OfficialAccountItem,
+    OfficerRosterItem,
     OfficialRegisterRequest,
     OfficialRegistrationResponse,
     OfficialUpgradeRequest,
@@ -29,7 +29,7 @@ from app.schemas.auth import (
     TokenResponse,
     UserProfile,
 )
-from database.schema import AuditLog, Department, User, UserSession
+from database.schema import AuditLog, Department, Grievance, User, UserSession
 
 DEMO_PERSONA_SPECS = {
     "CITIZEN": {
@@ -63,32 +63,15 @@ DEMO_PERSONA_SPECS = {
 }
 
 
-def _to_auth_user(user: User) -> AuthenticatedUser:
-    return AuthenticatedUser(
-        id=user.id,
-        email=user.email,
-        full_name=user.full_name,
-        role=user.role,
-        department_id=user.department_id,
-        preferred_language=user.preferred_language,
-        account_status=user.account_status,
-    )
-
-
 def _to_token_response(
     user: User,
     settings: BackendSettings,
-    session: Session | None = None,
+    session: Session,
 ) -> TokenResponse:
-    """Build token response. If a DB session is supplied, also create a refresh-token session."""
-    auth_user = _to_auth_user(user)
-    if session is not None:
-        from app.services.google_auth_service import create_user_session
+    """Build a token response with a revocable refresh-token session."""
+    from app.services.google_auth_service import create_user_session
 
-        access_token, refresh_token = create_user_session(session, user, settings)
-    else:
-        access_token = create_access_token(auth_user, settings)
-        refresh_token = None
+    access_token, refresh_token = create_user_session(session, user, settings)
     return TokenResponse(
         access_token=access_token,
         refresh_token=refresh_token,
@@ -117,6 +100,7 @@ def register_citizen(session: Session, req: RegisterRequest, settings: BackendSe
         email=email,
         password_hash=hash_password(req.password),
         full_name=req.full_name.strip(),
+        phone_number=req.phone_number,
         role="CITIZEN",
         department_id=None,
         preferred_language=req.preferred_language,
@@ -144,14 +128,6 @@ def register_official(session: Session, req: OfficialRegisterRequest) -> Officia
             status_code=status.HTTP_409_CONFLICT,
             detail="An account with this email already exists.",
         )
-    if req.phone_number and session.scalar(
-        select(User.id).where(User.phone_number == req.phone_number)
-    ) is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Mobile number already registered.",
-        )
-
     department = session.get(Department, req.department_id.strip().upper())
     if department is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Selected department was not found.")
@@ -161,6 +137,8 @@ def register_official(session: Session, req: OfficialRegisterRequest) -> Officia
         password_hash=hash_password(req.password),
         full_name=req.full_name.strip(),
         phone_number=req.phone_number,
+        designation=req.designation,
+        employee_id=req.employee_id,
         role=req.role,
         department_id=department.department_id,
         preferred_language="en",
@@ -221,12 +199,50 @@ def list_pending_officers(session: Session, department_id: str) -> list[Official
     return [_account_item(user, department_name) for user, department_name in rows]
 
 
+def list_department_officers(session: Session, department_id: str) -> list[OfficerRosterItem]:
+    rows = session.execute(
+        select(User, Department.department_name)
+        .join(Department, User.department_id == Department.department_id)
+        .where(
+            User.role == "OFFICER",
+            User.department_id == department_id,
+            User.account_status == "APPROVED",
+        )
+        .order_by(User.full_name.asc())
+    ).all()
+
+    roster: list[OfficerRosterItem] = []
+    for user, department_name in rows:
+        active_cases = session.scalar(
+            select(func.count(Grievance.id)).where(
+                Grievance.assigned_officer_id == user.id,
+                Grievance.status.notin_(("Resolved", "Closed")),
+            )
+        ) or 0
+        resolved_cases = session.scalar(
+            select(func.count(Grievance.id)).where(
+                Grievance.assigned_officer_id == user.id,
+                Grievance.status.in_(("Resolved", "Closed")),
+            )
+        ) or 0
+        roster.append(
+            OfficerRosterItem(
+                **_account_item(user, department_name).model_dump(),
+                active_cases=int(active_cases),
+                resolved_cases=int(resolved_cases),
+            )
+        )
+    return roster
+
+
 def _account_item(user: User, department_name: str) -> OfficialAccountItem:
     return OfficialAccountItem(
         id=user.id,
         email=user.email,
         full_name=user.full_name,
         phone_number=user.phone_number,
+        designation=user.designation,
+        employee_id=user.employee_id,
         role=user.role,  # type: ignore[arg-type]
         department_id=user.department_id or "",
         department_name=department_name,
@@ -320,6 +336,8 @@ def switch_pending_official_to_citizen(
     previous_dept = user.department_id
     user.role = "CITIZEN"
     user.department_id = None
+    user.designation = None
+    user.employee_id = None
     user.account_status = "APPROVED"
     session.add(
         AuditLog(
@@ -358,6 +376,8 @@ def request_official_upgrade(
 
     user.role = req.role
     user.department_id = department.department_id
+    user.designation = req.designation
+    user.employee_id = req.employee_id
     user.account_status = "PENDING"
     now = datetime.now(timezone.utc)
     for row in session.scalars(

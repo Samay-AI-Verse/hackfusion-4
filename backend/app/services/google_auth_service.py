@@ -134,7 +134,15 @@ def build_google_auth_start(
     return GoogleAuthStartResponse(authorization_url=url), state, nonce
 
 
-def store_oauth_state(session: Session, state: str, nonce: str, settings: BackendSettings) -> None:
+def store_oauth_state(
+    session: Session,
+    state: str,
+    nonce: str,
+    settings: BackendSettings,
+    *,
+    flow_type: str = "AUTH",
+    link_user_id: uuid.UUID | None = None,
+) -> None:
     """Persist state+nonce hashes so callback can verify and prevent CSRF/replay."""
     expires = datetime.now(timezone.utc) + timedelta(
         minutes=settings.google_pending_registration_expire_minutes
@@ -144,6 +152,8 @@ def store_oauth_state(session: Session, state: str, nonce: str, settings: Backen
         provider="google",
         provider_subject="__STATE__",  # marker; real subject filled at callback
         provider_email="",
+        flow_type=flow_type,
+        link_user_id=link_user_id,
         oauth_state_hash=_hash_state(state),
         nonce_hash=_hash_state(nonce),
         token_hash=_hash_state(state),  # reuse as opaque handle
@@ -330,21 +340,22 @@ def _to_auth_user(user: User) -> AuthenticatedUser:
 def create_user_session(session: Session, user: User, settings: BackendSettings) -> tuple[str, str]:
     """Create a refresh-token session row; return (access_token, refresh_token)."""
     auth_user = _to_auth_user(user)
-    access_token = create_access_token(auth_user, settings)
-
+    session_id = uuid.uuid4()
     raw_refresh = secrets.token_urlsafe(48)
     refresh_hash = hash_password(raw_refresh)
-    expires_at = datetime.now(timezone.utc) + timedelta(days=settings.refresh_token_expire_days)
+    now = datetime.now(timezone.utc)
+    expires_at = now + timedelta(days=settings.refresh_token_expire_days)
     session.add(
         UserSession(
-            id=uuid.uuid4(),
+            id=session_id,
             user_id=user.id,
             refresh_token_hash=refresh_hash,
             expires_at=expires_at,
             revoked_at=None,
-            last_used_at=datetime.now(timezone.utc),
+            last_used_at=now,
         )
     )
+    access_token = create_access_token(auth_user, settings, session_id)
     session.commit()
     return access_token, raw_refresh
 
@@ -403,6 +414,76 @@ async def handle_google_callback(
     google_name = payload.get("name", "")
     google_email_verified = bool(payload.get("email_verified"))
 
+    if oauth_state.flow_type == "LINK":
+        if not google_email_verified or oauth_state.link_user_id is None:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Google email is not verified.")
+        user = session.get(User, oauth_state.link_user_id)
+        if user is None or user.account_status != "APPROVED":
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is not active.")
+        if user.role == "ADMIN":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Admin accounts cannot link Google sign-in.",
+            )
+        if user.email.casefold() != google_email.casefold():
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="The verified Google email must match your SamadhanSetu account email.",
+            )
+
+        identity = session.scalar(
+            select(GoogleIdentity).where(
+                GoogleIdentity.provider == "google",
+                GoogleIdentity.provider_subject == google_sub,
+            )
+        )
+        if identity is not None and identity.user_id != user.id:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This Google account is already linked to another SamadhanSetu account.",
+            )
+        existing_identity = session.scalar(
+            select(GoogleIdentity).where(
+                GoogleIdentity.provider == "google",
+                GoogleIdentity.user_id == user.id,
+            )
+        )
+        if existing_identity is not None and existing_identity.provider_subject != google_sub:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="A different Google account is already linked to this account.",
+            )
+        if identity is None:
+            session.add(
+                GoogleIdentity(
+                    user_id=user.id,
+                    provider="google",
+                    provider_subject=google_sub,
+                    provider_email=google_email,
+                )
+            )
+            session.add(
+                AuditLog(
+                    actor="SYSTEM",
+                    actor_user_id=user.id,
+                    action_type="GOOGLE_IDENTITY_LINKED",
+                    affected_record=user.email,
+                    reasoning_summary="Authenticated user linked a verified Google identity.",
+                )
+            )
+        try:
+            session.commit()
+        except IntegrityError as exc:
+            session.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This Google account or SamadhanSetu account already has a linked identity.",
+            ) from exc
+        return {
+            "status": "google_linked",
+            "email": google_email,
+        }
+
     # Case A: existing Google identity
     identity = session.scalar(
         select(GoogleIdentity).where(
@@ -433,15 +514,55 @@ async def handle_google_callback(
             "token": _token_response(user, settings, session),
         }
 
-    # Case C: existing email/password user (no linked Google identity) -> NEVER auto-link
+    # Case C: existing email/password user (no linked Google identity) -> auto-link and sign in
     existing_email_user = session.scalar(select(User).where(User.email == google_email))
     if existing_email_user is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                "An account with this email already exists. Please sign in using your email and password."
-            ),
+        if existing_email_user.role == "ADMIN":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Admin accounts must sign in using email and password.",
+            )
+        if existing_email_user.account_status == "PENDING":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Your account is pending approval. Please wait for it to be reviewed.",
+            )
+        if existing_email_user.account_status != "APPROVED":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This account is not active. Please contact support.",
+            )
+        # Auto-link: attach the Google identity to the existing account and sign in.
+        session.add(
+            GoogleIdentity(
+                id=uuid.uuid4(),
+                user_id=existing_email_user.id,
+                provider="google",
+                provider_subject=google_sub,
+                provider_email=google_email,
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
+            )
         )
+        session.add(
+            AuditLog(
+                actor="SYSTEM",
+                actor_user_id=existing_email_user.id,
+                action_type="GOOGLE_IDENTITY_LINKED",
+                affected_record=existing_email_user.email,
+                reasoning_summary=(
+                    "Google identity auto-linked on first Google sign-in for existing email/password account."
+                ),
+            )
+        )
+        try:
+            session.commit()
+        except IntegrityError:
+            session.rollback()
+        return {
+            "status": "authenticated",
+            "token": _token_response(existing_email_user, settings, session),
+        }
 
     # Case B: first-time Google user -> create pending registration transaction
     raw_token = secrets.token_urlsafe(48)
@@ -452,6 +573,7 @@ async def handle_google_callback(
         provider_email=google_email,
         provider_name=google_name,
         provider_email_verified=google_email_verified,
+        flow_type="REGISTRATION",
         oauth_state_hash=_hash_state(state),
         nonce_hash=oauth_state.nonce_hash,
         token_hash=_hash_state(raw_token),
@@ -498,11 +620,6 @@ def complete_google_registration(
     email = pending.provider_email.lower()
     if session.scalar(select(User.id).where(User.email == email)) is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email already registered.")
-    if req.phone_number and session.scalar(
-        select(User.id).where(User.phone_number == req.phone_number)
-    ) is not None:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Mobile number already registered.")
-
     # Admin can NEVER be created via Google OAuth (strictly enforced by schema & server).
     selected_role = req.role
     dept_id: str | None = None
@@ -523,6 +640,8 @@ def complete_google_registration(
         password_hash=hash_password(req.password),
         full_name=req.full_name.strip(),
         phone_number=req.phone_number,
+        designation=req.designation,
+        employee_id=req.employee_id,
         role=selected_role,
         department_id=dept_id,
         preferred_language=req.preferred_language,

@@ -36,6 +36,17 @@ class BackendSettings(BaseSettings):
     google_frontend_redirect_uri: str = "http://localhost:3000/login"
     google_pending_registration_expire_minutes: int = 15
     refresh_token_expire_days: int = 30
+    password_reset_expire_minutes: int = 30
+    password_reset_frontend_url: str = "http://localhost:3000/reset-password"
+
+    # SMTP for password-reset email
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from_email: str = ""
+    smtp_starttls: bool = True
+    smtp_use_ssl: bool = False
 
     # Databases
     database_url: str = "postgresql+asyncpg://samadhan:samadhan_dev_password@localhost:5432/samadhan_setu"

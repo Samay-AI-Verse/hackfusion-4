@@ -6,9 +6,16 @@ import type {
   DepartmentRecord,
   GrievanceDetailResponse,
   GrievanceSummaryItem,
+  GoogleAuthStartResponse,
+  GoogleLinkStatusResponse,
   HumanApprovalItem,
   IntakeDraftResponse,
   NotificationItem,
+  DepartmentOption,
+  OfficialAccountItem,
+  OfficerRosterItem,
+  OfficialRegistrationResponse,
+  PasswordResetResponse,
   PublicTrackResponse,
   SLAAlertItem,
   TokenResponse,
@@ -31,6 +38,53 @@ export function setStoredToken(token: string | null): void {
   }
 }
 
+export function getStoredRefreshToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.sessionStorage.getItem("samadhan_refresh_token");
+}
+
+export function setStoredRefreshToken(token: string | null): void {
+  if (typeof window === "undefined") return;
+  if (token) {
+    window.sessionStorage.setItem("samadhan_refresh_token", token);
+  } else {
+    window.sessionStorage.removeItem("samadhan_refresh_token");
+  }
+}
+
+let refreshInFlight: Promise<TokenResponse> | null = null;
+
+async function refreshStoredSession(): Promise<TokenResponse> {
+  const refreshToken = getStoredRefreshToken();
+  if (!refreshToken) throw new Error("Your session has expired. Please sign in again.");
+
+  if (!refreshInFlight) {
+    refreshInFlight = fetch(`${API_BASE}/auth/refresh`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refresh_token: refreshToken }),
+      cache: "no-store",
+    })
+      .then(async (res) => {
+        if (!res.ok) {
+          setStoredToken(null);
+          setStoredRefreshToken(null);
+          const errorBody = await res.json().catch(() => ({ detail: res.statusText }));
+          const detail = errorBody?.detail;
+          throw new Error(typeof detail === "string" ? detail : "Your session has expired. Please sign in again.");
+        }
+        const nextSession = (await res.json()) as TokenResponse;
+        setStoredToken(nextSession.access_token);
+        setStoredRefreshToken(nextSession.refresh_token || null);
+        return nextSession;
+      })
+      .finally(() => {
+        refreshInFlight = null;
+      });
+  }
+  return refreshInFlight;
+}
+
 async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getStoredToken();
   const headers = new Headers(init.headers);
@@ -41,11 +95,26 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set("Content-Type", "application/json");
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
+  let res = await fetch(`${API_BASE}${path}`, {
     ...init,
     headers,
     cache: "no-store",
   });
+
+  if (
+    res.status === 401 &&
+    !path.startsWith("/auth/login") &&
+    !path.startsWith("/auth/refresh") &&
+    getStoredRefreshToken()
+  ) {
+    const refreshed = await refreshStoredSession();
+    headers.set("Authorization", `Bearer ${refreshed.access_token}`);
+    res = await fetch(`${API_BASE}${path}`, {
+      ...init,
+      headers,
+      cache: "no-store",
+    });
+  }
 
   if (!res.ok) {
     const errBody = await res.json().catch(() => ({ detail: res.statusText }));
@@ -70,11 +139,99 @@ export const api = {
     email: string;
     password: string;
     full_name: string;
+    phone_number?: string;
     preferred_language: "en" | "hi" | "mr";
   }) =>
     apiFetch<TokenResponse>("/auth/register", {
       method: "POST",
       body: JSON.stringify(payload),
+    }),
+  startGoogleAuth: () => apiFetch<GoogleAuthStartResponse>("/auth/google/start"),
+  googleLinkStatus: () => apiFetch<GoogleLinkStatusResponse>("/auth/google/link/status"),
+  startGoogleLink: () =>
+    apiFetch<GoogleAuthStartResponse>("/auth/google/link/start", { method: "POST" }),
+  requestPasswordReset: (email: string) =>
+    apiFetch<PasswordResetResponse>("/auth/password/forgot", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    }),
+  confirmPasswordReset: (token: string, password: string, confirm_password: string) =>
+    apiFetch<PasswordResetResponse>("/auth/password/reset", {
+      method: "POST",
+      body: JSON.stringify({ token, password, confirm_password }),
+    }),
+  completeGoogleRegistration: (payload: {
+    pending_registration_token: string;
+    full_name: string;
+    role: "CITIZEN" | "DEPARTMENT" | "OFFICER";
+    department_id?: string;
+    gender?: "Male" | "Female" | "Other" | "Prefer not to say";
+    phone_number: string;
+    designation?: string;
+    employee_id?: string;
+    preferred_language: "en" | "hi" | "mr";
+    password: string;
+    confirm_password: string;
+  }) =>
+    apiFetch<TokenResponse>("/auth/google/complete-registration", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  switchPendingToCitizen: (email: string, password: string) =>
+    apiFetch<TokenResponse>("/auth/switch-to-citizen", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    }),
+  requestOfficialUpgrade: (payload: {
+    role: "DEPARTMENT" | "OFFICER";
+    department_id: string;
+    designation?: string;
+    employee_id?: string;
+  }) =>
+    apiFetch<OfficialRegistrationResponse>("/auth/request-official-upgrade", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  logout: async (refreshToken: string): Promise<void> => {
+    const res = await fetch(`${API_BASE}/auth/logout`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refresh_token: refreshToken }),
+      cache: "no-store",
+    });
+    if (!res.ok) {
+      const errorBody = await res.json().catch(() => ({ detail: res.statusText }));
+      const detail = errorBody?.detail;
+      throw new Error(typeof detail === "string" ? detail : "Could not revoke the server session.");
+    }
+  },
+  registrationDepartments: () => apiFetch<DepartmentOption[]>("/auth/departments"),
+  registerOfficial: (payload: {
+    email: string;
+    password: string;
+    full_name: string;
+    phone_number: string;
+    role: "DEPARTMENT" | "OFFICER";
+    department_id: string;
+    designation?: string;
+    employee_id?: string;
+  }) =>
+    apiFetch<OfficialRegistrationResponse>("/auth/register-official", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  pendingDepartmentRequests: () => apiFetch<OfficialAccountItem[]>("/auth/department-requests"),
+  decideDepartmentRequest: (id: string, decision: "APPROVE" | "REJECT") =>
+    apiFetch<OfficialAccountItem>(`/auth/department-requests/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ decision }),
+    }),
+  pendingOfficerRequests: () => apiFetch<OfficialAccountItem[]>("/auth/officer-requests"),
+  departmentOfficers: () => apiFetch<OfficerRosterItem[]>("/auth/officers"),
+  decideOfficerRequest: (id: string, decision: "APPROVE" | "REJECT") =>
+    apiFetch<OfficialAccountItem>(`/auth/officer-requests/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ decision }),
     }),
   demoLogin: (demo_persona: "CITIZEN" | "OFFICER_PWD" | "OFFICER_WOMEN" | "ADMIN") =>
     apiFetch<TokenResponse>("/auth/demo-login", {

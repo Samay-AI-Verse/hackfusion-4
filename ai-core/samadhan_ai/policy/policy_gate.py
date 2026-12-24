@@ -86,14 +86,21 @@ class PolicyGate:
         )
 
         # Sensitive/identity-hiding/HITL cases NEVER auto-close.
-        # Routine high-confidence auto_resolution_allowed=True cases may auto-resolve under AI_SYSTEM
-        # (reversible via citizen DISPUTED feedback).
-        allow_auto_close = is_routine_auto_eligible
+        # Physical field infrastructure grievances (e.g. potholes, water outage, power cut, drainage)
+        # auto-route with a dispatched work-order to 'In Progress' so a human officer verifies closure.
+        # Digital/advisory routine categories in `settings.auto_close_categories` may auto-resolve
+        # under AI_SYSTEM (always reversible via citizen DISPUTED feedback).
+        allow_auto_close = is_routine_auto_eligible and (cat.category_id in set(self.settings.auto_close_categories))
 
         if cat.sensitive or not cat.auto_resolution_allowed:
             policy_rule = f"{cat.category_id}: {cat.policy_note}"
         elif requires_hitl:
             policy_rule = f"{cat.category_id}: Routed to human review gate ({'; '.join(reasons)})"
+        elif is_routine_auto_eligible and not allow_auto_close:
+            policy_rule = (
+                f"{cat.category_id}: Auto-routed to {cat.responsible_department_id} with work-order "
+                "(In Progress; ground resolution requires officer confirmation)."
+            )
         else:
             policy_rule = f"{cat.category_id}: {cat.policy_note}"
 
