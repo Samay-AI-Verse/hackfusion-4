@@ -48,6 +48,11 @@ export interface OfficialAccountItem {
   created_at: string;
 }
 
+export interface OfficerRosterItem extends OfficialAccountItem {
+  active_cases: number;
+  resolved_cases: number;
+}
+
 export interface OfficialRegistrationResponse {
   message: string;
   user: UserProfile;

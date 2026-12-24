@@ -11,7 +11,6 @@ import {
   ArrowUp,
   ArrowUpDown,
   Bell,
-  Building2,
   Calendar,
   Check,
   CheckCircle2,
@@ -308,11 +307,6 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
   // First-time language onboarding modal (ONLY shown once per user!)
   const [showLangOnboarding, setShowLangOnboarding] = useState(false);
   const [selectedOnboardingLang, setSelectedOnboardingLang] = useState<"mr" | "en" | "hi">("mr");
-  const [officialRequestOpen, setOfficialRequestOpen] = useState(false);
-  const [officialRequestRole, setOfficialRequestRole] = useState<"DEPARTMENT" | "OFFICER">("OFFICER");
-  const [officialRequestDepartmentId, setOfficialRequestDepartmentId] = useState("");
-  const [officialRequestDesignation, setOfficialRequestDesignation] = useState("");
-  const [officialRequestEmployeeId, setOfficialRequestEmployeeId] = useState("");
   const [googleLinkNotice, setGoogleLinkNotice] = useState<string | null>(null);
 
   // Queries
@@ -336,11 +330,6 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
     queryFn: () => api.getGrievance(selectedGrievanceId || ""),
     enabled: Boolean(user && selectedGrievanceId && view === "detail"),
   });
-  const registrationDepartmentsQ = useQuery({
-    queryKey: ["registration-departments"],
-    queryFn: api.registrationDepartments,
-    enabled: officialRequestOpen,
-  });
   const googleLinkStatusQ = useQuery({
     queryKey: ["google-link-status", user?.id],
     queryFn: api.googleLinkStatus,
@@ -362,20 +351,6 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
       qc.invalidateQueries({ queryKey: ["my-grievances"] });
     },
     onError: (err) => setFeedbackError(err instanceof Error ? err.message : "Action failed"),
-  });
-  const officialRequestMut = useMutation({
-    mutationFn: () =>
-      api.requestOfficialUpgrade({
-        role: officialRequestRole,
-        department_id: officialRequestDepartmentId,
-        designation: officialRequestDesignation.trim() || undefined,
-        employee_id: officialRequestEmployeeId.trim() || undefined,
-      }),
-    onSuccess: () => {
-      setOfficialRequestOpen(false);
-      logout();
-      router.replace("/login?status=official-pending");
-    },
   });
   const googleLinkMut = useMutation({
     mutationFn: api.startGoogleLink,
@@ -434,7 +409,8 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
   const [chatError, setChatError] = useState<string | null>(null);
 
   const photoInputRef = useRef<HTMLInputElement | null>(null);
-  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const chatMessagesRef = useRef<HTMLElement | null>(null);
+  const homeScrollRef = useRef<HTMLElement | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
 
@@ -474,8 +450,15 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
   };
 
   useEffect(() => {
+    if (view === "home" && homeScrollRef.current) {
+      homeScrollRef.current.scrollTop = 0;
+    }
+  }, [view]);
+
+  useEffect(() => {
     if (view === "chat") {
-      messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+      const chatMessages = chatMessagesRef.current;
+      chatMessages?.scrollTo({ top: chatMessages.scrollHeight, behavior: "smooth" });
     }
   }, [messages, view, chatLoading]);
 
@@ -1582,24 +1565,6 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
             </div>
           )}
 
-          {user.role === "CITIZEN" && (
-            <button
-              suppressHydrationWarning
-              type="button"
-              title={collapsed ? "Request official access" : undefined}
-              onClick={() => {
-                officialRequestMut.reset();
-                setOfficialRequestOpen(true);
-              }}
-              className={`flex w-full items-center justify-center gap-2 rounded-full border border-white/[0.12] bg-[#201e1b] py-2 text-xs font-semibold text-[#d6d1c8] transition-all hover:border-[#cf6d39]/50 hover:bg-[#3a332d] hover:text-[#e89f74] ${
-                collapsed ? "px-0" : "px-4"
-              }`}
-            >
-              <Building2 className="h-3.5 w-3.5 shrink-0" />
-              {!collapsed && <span>Request official access</span>}
-            </button>
-          )}
-
           {user.role !== "ADMIN" && (
             <>
               {!collapsed && googleLinkNotice && (
@@ -1785,7 +1750,7 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
                   </div>
                 </header>
 
-                <main className="no-scrollbar flex-1 overflow-y-auto px-4 py-5 sm:px-6">
+                <main ref={chatMessagesRef} className="no-scrollbar flex-1 overflow-y-auto px-4 py-5 sm:px-6">
                   <div className="mx-auto max-w-2xl space-y-4">
                     {chatError && (
                       <div className="rounded-[12px] border border-rose-300 bg-rose-50 px-4 py-2.5 text-xs text-rose-900">
@@ -1988,7 +1953,6 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
                       </div>
                     )}
 
-                    <div ref={messagesEndRef} />
                   </div>
                 </main>
               </div>
@@ -2000,8 +1964,11 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
           {/* ========== HOME VIEW (Calm Warm Cream Dashboard + Snapshot Graph) ========== */}
           {view === "home" && (
             <>
-              <main className="no-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain">
-                <div className="mx-auto flex min-h-full w-full max-w-2xl flex-col justify-start gap-5 px-4 py-5 sm:justify-center sm:gap-6 sm:px-6">
+              <main
+                ref={homeScrollRef}
+                className="no-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none]"
+              >
+                <div className="mx-auto flex min-h-full w-full max-w-2xl flex-col justify-start gap-5 px-4 py-5 sm:gap-6 sm:px-6">
                   <div className="pt-2">
                     <h1 className="inline-block rounded-[12px] bg-[#cf6d39]/12 px-4 py-1.5 text-2xl font-bold tracking-tight text-[#161614] sm:text-3xl">
                       Welcome, {firstName}!
@@ -3046,120 +3013,6 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
               </div>
             )}
 
-            {officialRequestOpen && (
-              <div
-                className="fixed inset-0 z-[70] flex items-center justify-center bg-[#121210]/75 p-4 backdrop-blur-sm"
-                onClick={() => setOfficialRequestOpen(false)}
-              >
-                <div
-                  className="w-full max-w-md rounded-[18px] border border-[#d6cfc2] bg-[#f3efe8] p-6 shadow-2xl"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <div className="flex items-center justify-between gap-3">
-                    <h2 className="text-base font-bold text-[#161614]">Request official access</h2>
-                    <button
-                      type="button"
-                      onClick={() => setOfficialRequestOpen(false)}
-                      className="rounded-[8px] p-1 text-[#78716c] hover:bg-[#e5dfd3]"
-                      aria-label="Close official access request"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
-                  </div>
-                  <p className="mt-1 text-xs leading-relaxed text-[#78716c]">
-                    Your Citizen access changes while this request is reviewed. You can switch back to
-                    Citizen access from the sign-in page if it is still pending or gets rejected.
-                  </p>
-                  <form
-                    className="mt-4 space-y-3"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      officialRequestMut.mutate();
-                    }}
-                  >
-                    <div>
-                      <label className="mb-1 block text-xs font-medium text-[#57534e]">Access type</label>
-                      <select
-                        value={officialRequestRole}
-                        onChange={(e) =>
-                          setOfficialRequestRole(e.target.value as "DEPARTMENT" | "OFFICER")
-                        }
-                        className="w-full rounded-[10px] border border-[#d6cfc2] bg-white px-3 py-2 text-sm text-[#161614] focus:border-[#cf6d39] focus:outline-none"
-                      >
-                        <option value="OFFICER">Department Officer</option>
-                        <option value="DEPARTMENT">Department Administrator</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-xs font-medium text-[#57534e]">Department</label>
-                      <select
-                        required
-                        value={officialRequestDepartmentId}
-                        onChange={(e) => setOfficialRequestDepartmentId(e.target.value)}
-                        className="w-full rounded-[10px] border border-[#d6cfc2] bg-white px-3 py-2 text-sm text-[#161614] focus:border-[#cf6d39] focus:outline-none"
-                      >
-                        <option value="">
-                          {registrationDepartmentsQ.isLoading ? "Loading departments..." : "Select department"}
-                        </option>
-                        {registrationDepartmentsQ.data?.map((department) => (
-                          <option key={department.department_id} value={department.department_id}>
-                            {department.department_name}
-                          </option>
-                        ))}
-                      </select>
-                      {registrationDepartmentsQ.isError && (
-                        <p role="alert" className="mt-1 text-xs text-rose-800">
-                          {registrationDepartmentsQ.error.message}
-                        </p>
-                      )}
-                    </div>
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <div>
-                        <label className="mb-1 block text-xs font-medium text-[#57534e]">
-                          Designation <span className="text-[#8a8275]">(optional)</span>
-                        </label>
-                        <input
-                          maxLength={120}
-                          value={officialRequestDesignation}
-                          onChange={(event) => setOfficialRequestDesignation(event.target.value)}
-                          placeholder="e.g. Junior Engineer"
-                          className="w-full rounded-[10px] border border-[#d6cfc2] bg-white px-3 py-2 text-sm text-[#161614] focus:border-[#cf6d39] focus:outline-none"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-xs font-medium text-[#57534e]">
-                          Employee ID <span className="text-[#8a8275]">(optional)</span>
-                        </label>
-                        <input
-                          maxLength={80}
-                          value={officialRequestEmployeeId}
-                          onChange={(event) => setOfficialRequestEmployeeId(event.target.value)}
-                          placeholder="Your official ID"
-                          className="w-full rounded-[10px] border border-[#d6cfc2] bg-white px-3 py-2 text-sm text-[#161614] focus:border-[#cf6d39] focus:outline-none"
-                        />
-                      </div>
-                    </div>
-                    {officialRequestMut.isError && (
-                      <p role="alert" className="rounded-[9px] bg-rose-50 px-3 py-2 text-xs text-rose-800">
-                        {officialRequestMut.error.message}
-                      </p>
-                    )}
-                    <button
-                      type="submit"
-                      disabled={
-                        officialRequestMut.isPending ||
-                        registrationDepartmentsQ.isLoading ||
-                        !officialRequestDepartmentId
-                      }
-                      className="flex w-full items-center justify-center gap-2 rounded-[10px] bg-[#161614] py-2.5 text-sm font-semibold text-white hover:bg-[#cf6d39] disabled:opacity-50"
-                    >
-                      {officialRequestMut.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
-                      {officialRequestMut.isPending ? "Submitting request..." : "Submit for approval"}
-                    </button>
-                  </form>
-                </div>
-              </div>
-            )}
           </div>
         </div>
       )}

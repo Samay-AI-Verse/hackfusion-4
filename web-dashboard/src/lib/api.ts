@@ -13,6 +13,7 @@ import type {
   NotificationItem,
   DepartmentOption,
   OfficialAccountItem,
+  OfficerRosterItem,
   OfficialRegistrationResponse,
   PasswordResetResponse,
   PublicTrackResponse,
@@ -138,6 +139,7 @@ export const api = {
     email: string;
     password: string;
     full_name: string;
+    phone_number?: string;
     preferred_language: "en" | "hi" | "mr";
   }) =>
     apiFetch<TokenResponse>("/auth/register", {
@@ -225,6 +227,7 @@ export const api = {
       body: JSON.stringify({ decision }),
     }),
   pendingOfficerRequests: () => apiFetch<OfficialAccountItem[]>("/auth/officer-requests"),
+  departmentOfficers: () => apiFetch<OfficerRosterItem[]>("/auth/officers"),
   decideOfficerRequest: (id: string, decision: "APPROVE" | "REJECT") =>
     apiFetch<OfficialAccountItem>(`/auth/officer-requests/${id}`, {
       method: "PATCH",

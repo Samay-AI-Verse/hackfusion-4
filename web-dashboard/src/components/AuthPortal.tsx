@@ -1,26 +1,20 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
-  Building2,
-  Check,
   Eye,
   EyeOff,
   Info,
   Loader2,
   Lock,
-  MailCheck,
   ShieldCheck,
-  User,
-  X,
 } from "lucide-react";
 import { api, setStoredRefreshToken, setStoredToken } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
-import type { DepartmentOption, Role } from "@/types/api";
-
-type OnboardingRole = "CITIZEN" | "DEPARTMENT" | "OFFICER";
+import type { Role } from "@/types/api";
 
 function routeForRole(role: Role): string {
   if (role === "ADMIN") return "/admin";
@@ -69,30 +63,13 @@ export function AuthPortal() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
 
-  // Google new-user onboarding popup state
-  const [pendingToken, setPendingToken] = useState<string | null>(null);
-  const [googleEmail, setGoogleEmail] = useState("");
-  const [selectedRole, setSelectedRole] = useState<OnboardingRole>("CITIZEN");
-  const [fullName, setFullName] = useState("");
-  const [mobile, setMobile] = useState("");
-  const [regPassword, setRegPassword] = useState("");
-  const [regConfirmPassword, setRegConfirmPassword] = useState("");
-  const [showRegPassword, setShowRegPassword] = useState(false);
-  const [departmentId, setDepartmentId] = useState("");
-  const [designation, setDesignation] = useState("");
-  const [employeeId, setEmployeeId] = useState("");
-  const [departments, setDepartments] = useState<DepartmentOption[]>([]);
-  const [agreedTerms, setAgreedTerms] = useState(true);
-  const [showTermsModal, setShowTermsModal] = useState(false);
-
   // Feedback states
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [hasPendingGoogleRegistration, setHasPendingGoogleRegistration] = useState(false);
   const [canSwitchToCitizen, setCanSwitchToCitizen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const oauthCallbackHandled = useRef(false);
-
-  const normalizeMobile = (val: string) => val.replace(/\D/g, "").slice(0, 10);
 
   // Keep the short-lived Google onboarding token through refreshes in this tab only.
   useEffect(() => {
@@ -113,9 +90,8 @@ export function AuthPortal() {
             fullName?: string;
           };
           if (!pending.token || !pending.email) throw new Error("Invalid onboarding state.");
-          setPendingToken(pending.token);
-          setGoogleEmail(pending.email);
-          setFullName(pending.fullName || "");
+          setHasPendingGoogleRegistration(true);
+          setNotice("A Google registration is unfinished. Continue setup from the home page, or sign in below.");
         } catch {
           window.sessionStorage.removeItem(pendingKey);
           setNotice("Google setup expired. Click Continue with Google to start again.");
@@ -157,7 +133,19 @@ export function AuthPortal() {
         router.replace(safeLinkReturn);
         return;
       }
-      setError(googleError);
+      // Surface a friendly hint when a password account blocks Google sign-in
+      if (
+        googleError.toLowerCase().includes("already exists") ||
+        googleError.toLowerCase().includes("email and password")
+      ) {
+        setError(
+          "This email is registered with a password. Enter your password below to sign in, then link Google from your profile."
+        );
+        const emailParam = params.get("google_email");
+        if (emailParam) setEmail(emailParam);
+      } else {
+        setError(googleError);
+      }
       return;
     }
 
@@ -191,14 +179,7 @@ export function AuthPortal() {
           fullName: params.get("google_name") || "",
         })
       );
-      setPendingToken(tok);
-      setGoogleEmail(verifiedEmail);
-      setFullName(params.get("google_name") || "");
-      setSelectedRole("CITIZEN");
-      setDesignation("");
-      setEmployeeId("");
-      setError(null);
-      setNotice(null);
+      router.replace("/");
     }
   }, [router, setSession]);
 
@@ -213,25 +194,6 @@ export function AuthPortal() {
     }
   }, []);
 
-  // Load departments only when popup needs Department / Officer selection
-  useEffect(() => {
-    if (!pendingToken || selectedRole === "CITIZEN" || departments.length > 0) return;
-    let active = true;
-    api.registrationDepartments()
-      .then((items) => {
-        if (active) {
-          setDepartments(items);
-          setDepartmentId((cur) => cur || items[0]?.department_id || "");
-        }
-      })
-      .catch((err: unknown) => {
-        if (active) setError(err instanceof Error ? err.message : "Could not load departments.");
-      });
-    return () => {
-      active = false;
-    };
-  }, [pendingToken, selectedRole, departments.length]);
-
   const handlePasswordLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -244,6 +206,8 @@ export function AuthPortal() {
         setError("Access restricted. This account does not have Admin privileges.");
         return;
       }
+      window.sessionStorage.removeItem("samadhan_pending_google_registration");
+      setHasPendingGoogleRegistration(false);
       setSession(res.access_token, res.user, res.refresh_token);
       router.push(routeForRole(res.user.role));
     } catch (err) {
@@ -268,6 +232,8 @@ export function AuthPortal() {
     try {
       const res = await api.switchPendingToCitizen(email.trim(), password);
       setCanSwitchToCitizen(false);
+      window.sessionStorage.removeItem("samadhan_pending_google_registration");
+      setHasPendingGoogleRegistration(false);
       setSession(res.access_token, res.user, res.refresh_token);
       router.push(routeForRole(res.user.role));
     } catch (err) {
@@ -290,78 +256,8 @@ export function AuthPortal() {
     }
   };
 
-  const handleCompleteOnboarding = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    if (!pendingToken) {
-      setError("Registration session expired. Please continue with Google again.");
-      return;
-    }
-    if (fullName.trim().length < 2) {
-      setError("Please enter your full name.");
-      return;
-    }
-    if (!/^[6-9]\d{9}$/.test(mobile)) {
-      setError("Please enter a valid 10-digit mobile number.");
-      return;
-    }
-    if (selectedRole !== "CITIZEN" && !departmentId) {
-      setError("Please select your department.");
-      return;
-    }
-    if (regPassword.length < 8) {
-      setError("Password must be at least 8 characters.");
-      return;
-    }
-    if (regPassword !== regConfirmPassword) {
-      setError("Passwords do not match.");
-      return;
-    }
-    if (!agreedTerms) {
-      setError("Please agree to the Terms & Conditions to continue.");
-      return;
-    }
-
-    setSubmitting(true);
-    try {
-      const res = await api.completeGoogleRegistration({
-        pending_registration_token: pendingToken,
-        full_name: fullName.trim(),
-        role: selectedRole,
-        department_id: selectedRole !== "CITIZEN" ? departmentId : undefined,
-        designation: selectedRole !== "CITIZEN" ? designation.trim() || undefined : undefined,
-        employee_id: selectedRole !== "CITIZEN" ? employeeId.trim() || undefined : undefined,
-        phone_number: mobile,
-        preferred_language: "en",
-        password: regPassword,
-        confirm_password: regConfirmPassword,
-      });
-
-      if (res.pending_approval) {
-        window.sessionStorage.removeItem("samadhan_pending_google_registration");
-        setPendingToken(null);
-        setRegPassword("");
-        setRegConfirmPassword("");
-        setEmail(googleEmail);
-        setNotice(
-          res.message ||
-            "Your access request has been submitted. You can sign in once it is approved."
-        );
-        return;
-      }
-
-      window.sessionStorage.removeItem("samadhan_pending_google_registration");
-      setSession(res.access_token, res.user, res.refresh_token);
-      router.push(routeForRole(res.user.role));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not complete registration.");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   return (
-    <div className="flex min-h-screen w-full flex-col bg-[#f3efe8] lg:h-screen lg:flex-row lg:overflow-hidden">
+    <div className="flex min-h-dvh w-full flex-col bg-[#f3efe8] lg:h-dvh lg:flex-row lg:overflow-hidden">
       {/* LEFT VISUAL PANEL — clean responsive rounded card */}
       <aside className="hidden lg:flex lg:w-[44%] xl:w-[42%] lg:shrink-0 lg:p-4 lg:pr-0">
         <div className="relative h-full w-full overflow-hidden rounded-3xl bg-[#16202a] shadow-[0_20px_50px_-20px_rgba(15,23,42,0.35)]">
@@ -405,7 +301,7 @@ export function AuthPortal() {
       </aside>
 
       {/* RIGHT PANEL — seamless on #f3efe8 background (no white box) */}
-      <main className="relative flex min-h-screen flex-1 flex-col justify-center bg-[#f3efe8] px-6 py-16 sm:px-10 lg:min-h-0 lg:h-full lg:px-14 lg:py-8 xl:px-20">
+      <main className="no-scrollbar relative flex min-h-dvh flex-1 flex-col justify-center bg-[#f3efe8] px-6 py-16 sm:px-10 lg:min-h-0 lg:h-full lg:justify-start lg:overflow-y-auto lg:px-14 lg:py-8 xl:px-20">
         {/* Top-right Admin button */}
         <div className="absolute right-5 top-5 z-10 sm:right-8 sm:top-6">
           {adminMode ? (
@@ -440,7 +336,7 @@ export function AuthPortal() {
           )}
         </div>
 
-        <div className="mx-auto w-full max-w-[390px]">
+        <div className="mx-auto my-auto w-full max-w-[390px]">
           {/* Mobile brand mark */}
           <div className="mb-7 flex items-center gap-2.5 lg:hidden">
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#23211e] text-white">
@@ -485,7 +381,7 @@ export function AuthPortal() {
                 </div>
               )}
 
-              <form onSubmit={handlePasswordLogin} className="mt-6 space-y-4">
+              <form suppressHydrationWarning onSubmit={handlePasswordLogin} className="mt-6 space-y-4">
                 <div>
                   <label className="mb-1.5 block text-xs font-semibold text-[#3f3b36]">
                     Email
@@ -529,6 +425,7 @@ export function AuthPortal() {
                   </div>
                   <div className="mt-1 text-right">
                     <button
+                      suppressHydrationWarning
                       type="button"
                       onClick={() => router.push("/forgot-password")}
                       className="text-xs font-medium text-slate-600 hover:text-slate-900 hover:underline"
@@ -561,7 +458,14 @@ export function AuthPortal() {
               {notice && (
                 <div className="mt-5 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/90 px-3.5 py-2.5 text-xs leading-relaxed text-amber-950">
                   <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                  <span>{notice}</span>
+                  <div>
+                    <span>{notice}</span>
+                    {hasPendingGoogleRegistration && (
+                      <Link href="/" className="ml-1 font-semibold text-[#b95c2b] hover:underline">
+                        Continue setup
+                      </Link>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -585,7 +489,7 @@ export function AuthPortal() {
                 </div>
               )}
 
-              <form onSubmit={handlePasswordLogin} className="mt-6 space-y-4">
+              <form suppressHydrationWarning onSubmit={handlePasswordLogin} className="mt-6 space-y-4">
                 <div>
                   <label className="mb-1.5 block text-xs font-semibold text-[#3f3b36]">
                     Email
@@ -629,6 +533,7 @@ export function AuthPortal() {
                   </div>
                   <div className="mt-1 text-right">
                     <button
+                      suppressHydrationWarning
                       type="button"
                       onClick={() => router.push("/forgot-password")}
                       className="text-xs font-medium text-[#8a8275] hover:text-[#b95c2b] hover:underline"
@@ -669,310 +574,17 @@ export function AuthPortal() {
               </button>
 
               <p className="mt-5 text-center text-xs text-[#8a8275]">
-                New here? Continue with Google to set up your account.
+                New here?{" "}
+                <Link href="/" className="font-semibold text-[#b95c2b] hover:underline">
+                  Create an account
+                </Link>
+                {" "}or continue with Google.
               </p>
             </div>
           )}
         </div>
       </main>
 
-      {/* FIRST-TIME GOOGLE USER ROLE & REGISTRATION POPUP */}
-      {pendingToken && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm">
-          <div className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-2xl border border-[#e0d9cc] bg-[#faf8f4] p-6 shadow-2xl">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <h2 className="text-lg font-bold text-[#161614]">Choose your role</h2>
-                <div className="mt-1.5 inline-flex max-w-full items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-800">
-                  <MailCheck className="h-3 w-3 shrink-0 text-emerald-600" />
-                  <span className="truncate">{googleEmail}</span>
-                </div>
-              </div>
-              <button
-                suppressHydrationWarning
-                type="button"
-                onClick={() => {
-                  setPendingToken(null);
-                  setError(null);
-                  setNotice("Setup incomplete. Click Continue with Google anytime to finish your account.");
-                }}
-                aria-label="Close"
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-200/60 hover:text-slate-700"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            {/* Circular Role Picker (Citizen default, Department, Officer — NO Admin) */}
-            <div className="mt-5 grid grid-cols-3 gap-3">
-              {([
-                { key: "CITIZEN", label: "Citizen", Icon: User },
-                { key: "DEPARTMENT", label: "Department", Icon: Building2 },
-                { key: "OFFICER", label: "Officer", Icon: ShieldCheck },
-              ] as const).map(({ key, label, Icon }) => {
-                const active = selectedRole === key;
-                return (
-                  <button
-                    suppressHydrationWarning
-                    key={key}
-                    type="button"
-                    onClick={() => {
-                      setSelectedRole(key);
-                      setError(null);
-                    }}
-                    className="group flex flex-col items-center gap-2 focus:outline-none"
-                  >
-                    <span
-                      className={`flex h-14 w-14 items-center justify-center rounded-full border-2 transition-all ${
-                        active
-                          ? "border-[#cf6d39] bg-[#cf6d39] text-white shadow-md scale-105"
-                          : "border-[#d6cfc2] bg-white text-[#57534e] group-hover:border-[#cf6d39]/60"
-                      }`}
-                    >
-                      <Icon className="h-6 w-6" />
-                    </span>
-                    <span
-                      className={`text-xs font-semibold ${
-                        active ? "text-[#161614]" : "text-[#78716c]"
-                      }`}
-                    >
-                      {label}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {selectedRole !== "CITIZEN" && (
-              <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-900">
-                {selectedRole === "DEPARTMENT"
-                  ? "Department accounts require Admin approval before login."
-                  : "Officer accounts require Department approval before login."}
-              </p>
-            )}
-
-            {error && (
-              <div className="mt-3 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
-                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600" />
-                <span>{error}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleCompleteOnboarding} className="mt-4 space-y-3">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">Full name</label>
-                  <input
-                    suppressHydrationWarning
-                    type="text"
-                    required
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder="Your name"
-                    className={INPUT_BASE}
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">Mobile number</label>
-                  <div className="flex items-center overflow-hidden rounded-xl border border-[#ddd6ca] bg-[#faf8f4] focus-within:border-[#cf6d39] focus-within:bg-white focus-within:ring-4 focus-within:ring-[#cf6d39]/10">
-                    <span className="border-r border-[#e0d9cc] bg-[#f0ebe2] px-2.5 py-2.5 text-xs font-medium text-slate-600">
-                      +91
-                    </span>
-                    <input
-                      suppressHydrationWarning
-                      type="tel"
-                      required
-                      inputMode="numeric"
-                      placeholder="9876543210"
-                      value={mobile}
-                      onChange={(e) => setMobile(normalizeMobile(e.target.value))}
-                      className="w-full bg-transparent px-2.5 py-2.5 text-sm text-[#161614] focus:outline-none"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {selectedRole !== "CITIZEN" && (
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">Department</label>
-                  <select
-                    suppressHydrationWarning
-                    required
-                    value={departmentId}
-                    onChange={(e) => setDepartmentId(e.target.value)}
-                    className={INPUT_BASE}
-                  >
-                    <option value="">Select department</option>
-                    {departments.map((d) => (
-                      <option key={d.department_id} value={d.department_id}>
-                        {d.department_name} ({d.department_id})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              {selectedRole !== "CITIZEN" && (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">
-                      Designation <span className="text-slate-400">(optional)</span>
-                    </label>
-                    <input
-                      type="text"
-                      maxLength={120}
-                      value={designation}
-                      onChange={(e) => setDesignation(e.target.value)}
-                      placeholder="e.g. Junior Engineer"
-                      className={INPUT_BASE}
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">
-                      Employee ID <span className="text-slate-400">(optional)</span>
-                    </label>
-                    <input
-                      type="text"
-                      maxLength={80}
-                      value={employeeId}
-                      onChange={(e) => setEmployeeId(e.target.value)}
-                      placeholder="Your official ID"
-                      className={INPUT_BASE}
-                    />
-                  </div>
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">Create password</label>
-                  <div className="relative">
-                    <input
-                      suppressHydrationWarning
-                      type={showRegPassword ? "text" : "password"}
-                      required
-                      minLength={8}
-                      autoComplete="new-password"
-                      placeholder="Min. 8 chars"
-                      value={regPassword}
-                      onChange={(e) => setRegPassword(e.target.value)}
-                      className={`${INPUT_BASE} pr-9`}
-                    />
-                    <button
-                      suppressHydrationWarning
-                      type="button"
-                      onClick={() => setShowRegPassword((prev) => !prev)}
-                      aria-label={showRegPassword ? "Hide password" : "Show password"}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
-                    >
-                      {showRegPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                    </button>
-                  </div>
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">Confirm password</label>
-                  <input
-                    suppressHydrationWarning
-                    type={showRegPassword ? "text" : "password"}
-                    required
-                    minLength={8}
-                    autoComplete="new-password"
-                    placeholder="Re-enter password"
-                    value={regConfirmPassword}
-                    onChange={(e) => setRegConfirmPassword(e.target.value)}
-                    className={INPUT_BASE}
-                  />
-                </div>
-              </div>
-
-              <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-600 select-none">
-                <span
-                  className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
-                    agreedTerms
-                      ? "border-[#cf6d39] bg-[#23211e] text-white"
-                      : "border-slate-300 bg-white"
-                  }`}
-                >
-                  <input
-                    suppressHydrationWarning
-                    type="checkbox"
-                    checked={agreedTerms}
-                    onChange={(e) => setAgreedTerms(e.target.checked)}
-                    className="sr-only"
-                  />
-                  {agreedTerms && <Check className="h-3 w-3 stroke-[3]" />}
-                </span>
-                <span>
-                  I agree to the{" "}
-                  <button
-                    suppressHydrationWarning
-                    type="button"
-                    onClick={() => setShowTermsModal(true)}
-                    className="font-semibold text-[#b95c2b] hover:underline"
-                  >
-                    Terms &amp; Conditions
-                  </button>
-                </span>
-              </label>
-
-              <button
-                suppressHydrationWarning
-                type="submit"
-                disabled={submitting}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#23211e] py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#3a3631] disabled:opacity-60"
-              >
-                {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-                {submitting
-                  ? "Submitting..."
-                  : selectedRole === "CITIZEN"
-                    ? "Complete Registration & Continue"
-                    : `Submit ${selectedRole === "DEPARTMENT" ? "Department" : "Officer"} Request`}
-              </button>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Terms Modal */}
-      {showTermsModal && (
-        <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/40 p-4 backdrop-blur-sm"
-          onClick={() => setShowTermsModal(false)}
-        >
-          <div
-            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-slate-900">Terms &amp; Privacy Notice</h3>
-              <button
-                suppressHydrationWarning
-                type="button"
-                onClick={() => setShowTermsModal(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <ul className="mt-4 space-y-2.5 text-sm leading-relaxed text-slate-600">
-              <li>• Your contact details are used solely for grievance status updates and follow-ups.</li>
-              <li>• Sensitive complaints keep reporter identity hidden on public tracking views.</li>
-              <li>• Submitting knowingly false complaints may lead to account restriction.</li>
-            </ul>
-            <button
-              suppressHydrationWarning
-              type="button"
-              onClick={() => {
-                setAgreedTerms(true);
-                setShowTermsModal(false);
-              }}
-              className="mt-5 w-full rounded-xl bg-[#23211e] py-2.5 text-sm font-semibold text-white hover:bg-[#3a3631]"
-            >
-              I understand &amp; agree
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

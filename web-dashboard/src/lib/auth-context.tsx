@@ -39,6 +39,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       .then((u) => setUser(u))
       .catch(() => {
         setStoredToken(null);
+        setStoredRefreshToken(null);
         setUser(null);
       })
       .finally(() => setLoading(false));
@@ -59,6 +60,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     setStoredToken(null);
     setStoredRefreshToken(null);
+    window.sessionStorage.removeItem("samadhan_pending_google_registration");
     setUser(null);
   };
 
