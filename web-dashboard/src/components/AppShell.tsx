@@ -20,6 +20,9 @@ const NAV_BY_ROLE: Record<Role, NavLink[]> = {
   OFFICER: [
     { href: "/officer/queue", label: "Department Queue" },
   ],
+  DEPARTMENT: [
+    { href: "/department", label: "Department Dashboard" },
+  ],
   ADMIN: [
     { href: "/admin", label: "District Overview" },
     { href: "/admin/policies", label: "Policies & Directory" },
@@ -74,7 +77,13 @@ export function AppShell({
         <button
           onClick={() => {
             const dest =
-              user.role === "ADMIN" ? "/admin" : user.role === "OFFICER" ? "/officer/queue" : "/citizen";
+              user.role === "ADMIN"
+                ? "/admin"
+                : user.role === "DEPARTMENT"
+                  ? "/department"
+                  : user.role === "OFFICER"
+                    ? "/officer/queue"
+                    : "/citizen";
             router.push(dest);
           }}
           className="mt-4 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white"

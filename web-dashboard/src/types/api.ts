@@ -1,4 +1,5 @@
-export type Role = "CITIZEN" | "OFFICER" | "ADMIN";
+export type Role = "CITIZEN" | "DEPARTMENT" | "OFFICER" | "ADMIN";
+export type AccountStatus = "PENDING" | "APPROVED" | "REJECTED";
 export type LanguageCode = "en" | "hi" | "mr" | "unknown";
 export type ResponseStyle = "en" | "hi" | "mr" | "hinglish" | "marathi_roman";
 export type DraftStage =
@@ -24,12 +25,59 @@ export interface UserProfile {
   role: Role;
   department_id: string | null;
   preferred_language: string;
+  account_status: AccountStatus;
+  gender?: string | null;
+}
+
+export interface DepartmentOption {
+  department_id: string;
+  department_name: string;
+}
+
+export interface OfficialAccountItem {
+  id: string;
+  email: string;
+  full_name: string;
+  phone_number: string | null;
+  designation?: string | null;
+  employee_id?: string | null;
+  role: "DEPARTMENT" | "OFFICER";
+  department_id: string;
+  department_name: string;
+  account_status: AccountStatus;
+  created_at: string;
+}
+
+export interface OfficerRosterItem extends OfficialAccountItem {
+  active_cases: number;
+  resolved_cases: number;
+}
+
+export interface OfficialRegistrationResponse {
+  message: string;
+  user: UserProfile;
 }
 
 export interface TokenResponse {
   access_token: string;
+  refresh_token?: string | null;
   token_type: string;
   user: UserProfile;
+  pending_approval?: boolean;
+  message?: string | null;
+}
+
+export interface GoogleAuthStartResponse {
+  authorization_url: string;
+}
+
+export interface GoogleLinkStatusResponse {
+  linked: boolean;
+  email: string | null;
+}
+
+export interface PasswordResetResponse {
+  message: string;
 }
 
 export interface CategoryPolicyRecord {

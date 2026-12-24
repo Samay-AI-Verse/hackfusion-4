@@ -63,7 +63,7 @@ export default function OfficerQueuePage() {
 
   return (
     <AdminShell
-      requiredRoles={["OFFICER", "ADMIN"]}
+      requiredRoles={["OFFICER", "ADMIN", "DEPARTMENT"]}
       title="All Complaints Workbench"
       subtitle="Review policy-gated HITL approvals, inspect citizen evidence, and manage SLA deadlines"
       headerActions={

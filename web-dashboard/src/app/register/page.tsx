@@ -1,5 +1,5 @@
-import { redirect } from "next/navigation";
+import { RegisterPortal } from "@/components/RegisterPortal";
 
 export default function RegisterPage() {
-  redirect("/login");
+  return <RegisterPortal />;
 }
