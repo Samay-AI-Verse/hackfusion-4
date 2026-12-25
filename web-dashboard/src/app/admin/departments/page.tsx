@@ -516,9 +516,9 @@ export default function DepartmentsManagementPage() {
               </div>
             </div>
 
-            {/* Bottom Unified Table: Complaints (direct!) | Taluka Coverage | Staff */}
+            {/* Bottom Section: Compact Shortcuts + Talukas | Staff */}
             <div className="rounded-2xl border border-[#e5ded2] bg-white p-5 shadow-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-4">
                 <div className="inline-flex flex-wrap rounded-full border border-[#e5ded2] bg-[#faf8f4] p-0.5 text-xs">
                   <button
                     suppressHydrationWarning
@@ -529,7 +529,7 @@ export default function DepartmentsManagementPage() {
                     }`}
                   >
                     <FolderOpen className="h-3.5 w-3.5" />
-                    Complaints ({visibleComplaints.length})
+                    Complaints ({d.total_cases})
                   </button>
                   <button
                     suppressHydrationWarning
@@ -554,80 +554,51 @@ export default function DepartmentsManagementPage() {
                     Staff ({d.staff.length})
                   </button>
                 </div>
-
-                {tableTab === "complaints" && (
-                  <select
-                    suppressHydrationWarning
-                    value={complaintStatus}
-                    onChange={(e) => setComplaintStatus(e.target.value)}
-                    className="rounded-full border border-[#d6cfc2] bg-[#faf8f4] px-3 py-1.5 text-xs font-medium text-[#292524] focus:border-[#cf6d39] focus:outline-none"
-                  >
-                    <option value="">All Status</option>
-                    <option value="Pending Human Review">In Review</option>
-                    <option value="In Progress">In Progress</option>
-                    <option value="Reopened">Reopened</option>
-                    <option value="Resolved">Resolved</option>
-                    <option value="Closed">Closed</option>
-                  </select>
-                )}
               </div>
 
               {tableTab === "complaints" && (
-                <div className="overflow-x-auto">
-                  {deptComplaintsQ.isLoading ? (
-                    <div className="h-28 animate-pulse rounded-xl bg-[#f3efe8]" />
-                  ) : visibleComplaints.length === 0 ? (
-                    <p className="py-8 text-center text-xs text-[#78716c]">
-                      No complaints found for this department.
-                    </p>
-                  ) : (
-                    <table className="w-full border-collapse text-left text-xs">
-                      <thead>
-                        <tr className="border-b border-[#ece5d8] text-[11px] font-semibold text-[#78716c]">
-                          <th className="py-2.5 pr-4">Ticket</th>
-                          <th className="py-2.5 pr-4">Summary</th>
-                          <th className="py-2.5 pr-4">Location</th>
-                          <th className="py-2.5 pr-4">Priority</th>
-                          <th className="py-2.5 pr-4">Status</th>
-                          <th className="py-2.5 text-right">Open</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#f2ece2]">
-                        {visibleComplaints.map((g) => (
-                          <tr key={g.id} className="hover:bg-[#faf8f4]">
-                            <td className="whitespace-nowrap py-2.5 pr-4 font-mono font-bold text-[#161614]">
-                              <span className="inline-flex items-center gap-1.5">
-                                {g.tracking_code}
-                                {(g.sensitive || g.identity_hiding) && (
-                                  <ShieldAlert className="h-3.5 w-3.5 text-rose-600" />
-                                )}
-                              </span>
-                            </td>
-                            <td className="max-w-[280px] truncate py-2.5 pr-4 text-[#292524]">
-                              {g.ai_summary || g.category_id}
-                            </td>
-                            <td className="whitespace-nowrap py-2.5 pr-4 text-[#57534e]">
-                              {g.broad_location_taluka}
-                            </td>
-                            <td className="whitespace-nowrap py-2.5 pr-4">
-                              <PriorityBadge priority={g.priority} />
-                            </td>
-                            <td className="whitespace-nowrap py-2.5 pr-4">
-                              <StatusBadge status={g.status} />
-                            </td>
-                            <td className="whitespace-nowrap py-2.5 text-right">
-                              <Link
-                                href={`/officer/grievances/${g.id}`}
-                                className="inline-flex items-center gap-1 font-semibold text-[#b95c2b] hover:underline"
-                              >
-                                View <ArrowRight className="h-3 w-3" />
-                              </Link>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
+                <div className="grid gap-3 md:grid-cols-2">
+                  <Link
+                    href={`/admin/graph?dept=${encodeURIComponent(d.department_id)}`}
+                    className="group flex flex-col justify-between rounded-2xl border border-[#e3c7b5] bg-[#fdf6f0] p-5 transition hover:border-[#cf6d39]"
+                  >
+                    <div>
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-[#b95c2b]">
+                        Visual Flow
+                      </p>
+                      <h3 className="mt-1.5 text-base font-bold text-[#161614]">
+                        Open in Incident Graph
+                      </h3>
+                      <p className="mt-1 text-xs leading-relaxed text-[#57534e]">
+                        Explore all <strong>{d.total_cases}</strong> complaints for{" "}
+                        <strong>{d.department_name}</strong> grouped by taluka and status.
+                      </p>
+                    </div>
+                    <span className="mt-4 inline-flex items-center gap-1.5 text-xs font-bold text-[#b95c2b] group-hover:underline">
+                      Launch Incident Graph <ArrowRight className="h-3.5 w-3.5" />
+                    </span>
+                  </Link>
+
+                  <Link
+                    href={`/officer/queue?dept=${encodeURIComponent(d.department_id)}`}
+                    className="group flex flex-col justify-between rounded-2xl border border-[#e5ded2] bg-[#faf8f4] p-5 transition hover:border-[#24221f]"
+                  >
+                    <div>
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-[#78716c]">
+                        Operations Table
+                      </p>
+                      <h3 className="mt-1.5 text-base font-bold text-[#161614]">
+                        Open in All Complaints
+                      </h3>
+                      <p className="mt-1 text-xs leading-relaxed text-[#57534e]">
+                        Filter, search, sort, review, or reassign{" "}
+                        <strong>{d.active_cases}</strong> active cases ({d.overdue_cases} overdue).
+                      </p>
+                    </div>
+                    <span className="mt-4 inline-flex items-center gap-1.5 text-xs font-bold text-[#24221f] group-hover:underline">
+                      Go to All Complaints <ArrowRight className="h-3.5 w-3.5" />
+                    </span>
+                  </Link>
                 </div>
               )}
 

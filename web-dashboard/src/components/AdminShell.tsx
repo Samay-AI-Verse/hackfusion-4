@@ -40,8 +40,6 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/admin/departments", label: "Departments",       icon: Building2,         adminOnly: true },
   { href: "/officer/queue",     label: "All Complaints",    icon: FolderOpen,        matchPrefix: true },
   { href: "/admin/graph",       label: "Incident Graph",    icon: GitBranch,         adminOnly: true },
-  { href: "/admin/policies",    label: "Policies",          icon: ShieldCheck,       adminOnly: true },
-  { href: "/admin/audit",       label: "AI Audit",          icon: Activity,          adminOnly: true },
   { href: "/admin/access",      label: "Access Requests",   icon: UserCheck,         adminOnly: true },
   { href: "/department",        label: "Department Home",   icon: LayoutDashboard,   departmentOnly: true },
   { href: "/officer/queue",     label: "Complaints Queue",  icon: FolderOpen,        departmentOnly: true, matchPrefix: true },
@@ -285,23 +283,23 @@ export function AdminShell({
             !isMobile && isExpandedSidebar ? "flex flex-col items-center px-2" : "px-3"
           }`}
         >
-          <div className="flex items-center gap-2.5 px-1" title={user.full_name}>
-            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#3a3530] text-[11px] font-bold text-[#f3efe8]">
-              {getInitials(user.full_name)}
-            </span>
-            {(!isExpandedSidebar || isMobile) && (
-              <span className="min-w-0">
-                <span className="block truncate text-xs font-medium text-[#e8e3da]">
-                  {user.full_name.split(/\s+/).slice(0, 2).join(" ")}
-                </span>
-              </span>
-            )}
-          </div>
           {(!isExpandedSidebar || isMobile) && (
-            <div className="flex items-center gap-2 rounded-lg border border-white/[0.08] bg-[#1c1a18] px-2.5 py-1.5 text-[10px] text-[#a8a29e]">
-              <Mail className="h-3 w-3 shrink-0" />
-              <span className="truncate">{user.email}</span>
-            </div>
+            <>
+              <div className="flex items-center gap-2.5 px-1" title={user.full_name}>
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#3a3530] text-[11px] font-bold text-[#f3efe8]">
+                  {getInitials(user.full_name)}
+                </span>
+                <span className="min-w-0">
+                  <span className="block truncate text-xs font-medium text-[#e8e3da]">
+                    {user.full_name.split(/\s+/).slice(0, 2).join(" ")}
+                  </span>
+                </span>
+              </div>
+              <div className="flex items-center gap-2 rounded-lg border border-white/[0.08] bg-[#1c1a18] px-2.5 py-1.5 text-[10px] text-[#a8a29e]">
+                <Mail className="h-3 w-3 shrink-0" />
+                <span className="truncate">{user.email}</span>
+              </div>
+            </>
           )}
           <button
             suppressHydrationWarning

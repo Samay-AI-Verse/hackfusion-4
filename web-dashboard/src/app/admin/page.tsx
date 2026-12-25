@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, ArrowUpRight, RefreshCw, ShieldCheck } from "lucide-react";
 import { api } from "@/lib/api";
 import { AdminShell } from "@/components/AdminShell";
+import type { GrievanceSummaryItem } from "@/types/api";
 
 function OverviewGauge({
   total,
@@ -79,6 +80,229 @@ function OverviewGauge({
   );
 }
 
+function TotalComplaintsLineChart({
+  grievances,
+}: {
+  grievances: GrievanceSummaryItem[];
+}) {
+  const [rangeDays, setRangeDays] = useState<14 | 30>(14);
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
+  const series = useMemo(() => {
+    const now = new Date();
+    const days: { key: string; label: string; pending: number; inProgress: number }[] = [];
+    for (let i = rangeDays - 1; i >= 0; i--) {
+      const d = new Date(now);
+      d.setDate(now.getDate() - i);
+      const key = d.toISOString().slice(0, 10);
+      const label = d.toLocaleDateString("en-IN", { month: "short", day: "2-digit" });
+      days.push({ key, label, pending: 0, inProgress: 0 });
+    }
+    const map = new Map(days.map((d) => [d.key, d]));
+    for (const g of grievances) {
+      const k = (g.created_at || "").slice(0, 10);
+      const bucket = map.get(k);
+      if (!bucket) continue;
+      if (g.status === "In Progress") bucket.inProgress += 1;
+      else if (g.status !== "Resolved" && g.status !== "Closed") bucket.pending += 1;
+    }
+    // Cumulative fallback look if sparse so trend is readable
+    let pRun = 0;
+    let iRun = 0;
+    return days.map((d) => {
+      pRun += d.pending;
+      iRun += d.inProgress;
+      return { ...d, pending: pRun, inProgress: iRun };
+    });
+  }, [grievances, rangeDays]);
+
+  const W = 760;
+  const H = 220;
+  const PAD_L = 40;
+  const PAD_R = 18;
+  const PAD_T = 22;
+  const PAD_B = 30;
+  const plotW = W - PAD_L - PAD_R;
+  const plotH = H - PAD_T - PAD_B;
+
+  const maxVal = Math.max(
+    4,
+    ...series.map((s) => Math.max(s.pending, s.inProgress))
+  );
+  const yTicks = [0, 0.25, 0.5, 0.75, 1].map((t) => Math.round(t * maxVal));
+
+  const xOf = (i: number) =>
+    series.length > 1 ? PAD_L + (i / (series.length - 1)) * plotW : PAD_L + plotW / 2;
+  const yOf = (v: number) => PAD_T + plotH - (v / maxVal) * plotH;
+
+  const pendingPath = series
+    .map((s, i) => `${i === 0 ? "M" : "L"} ${xOf(i).toFixed(1)} ${yOf(s.pending).toFixed(1)}`)
+    .join(" ");
+  const progressPath = series
+    .map((s, i) => `${i === 0 ? "M" : "L"} ${xOf(i).toFixed(1)} ${yOf(s.inProgress).toFixed(1)}`)
+    .join(" ");
+
+  const activeIdx =
+    hoverIdx !== null && series[hoverIdx] ? hoverIdx : Math.max(0, series.length - 1);
+  const activePoint = series[activeIdx];
+
+  return (
+    <div className="rounded-2xl border border-[#e5ded2] bg-white p-5 shadow-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-4">
+          <h2 className="text-sm font-bold text-[#161614]">Total Complaints</h2>
+          <div className="flex items-center gap-3 text-[11px] text-[#57534e]">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-[#2563eb]" /> Pending
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-[#06b6d4]" /> In Progress
+            </span>
+          </div>
+        </div>
+
+        <select
+          suppressHydrationWarning
+          value={rangeDays}
+          onChange={(e) => setRangeDays(Number(e.target.value) as 14 | 30)}
+          className="rounded-full border border-[#e5ded2] bg-[#faf8f4] px-3 py-1 text-xs font-medium text-[#292524] focus:border-[#2563eb] focus:outline-none"
+        >
+          <option value={14}>Last 14 days</option>
+          <option value={30}>Last 30 days</option>
+        </select>
+      </div>
+
+      <div className="relative mt-4">
+        <svg viewBox={`0 0 ${W} ${H}`} className="h-[220px] w-full">
+          {/* Vertical subtle grid lines */}
+          {series.map((s, i) =>
+            i % Math.max(1, Math.floor(series.length / 8)) === 0 ? (
+              <line
+                key={`vg-${s.key}`}
+                x1={xOf(i)}
+                y1={PAD_T}
+                x2={xOf(i)}
+                y2={PAD_T + plotH}
+                stroke="#f0ece4"
+                strokeWidth={1}
+              />
+            ) : null
+          )}
+          {/* Baseline */}
+          <line
+            x1={PAD_L}
+            y1={PAD_T + plotH}
+            x2={W - PAD_R}
+            y2={PAD_T + plotH}
+            stroke="#e5ded2"
+            strokeWidth={1}
+          />
+          {/* Y-axis ticks */}
+          {yTicks.map((tv) => (
+            <text
+              key={`yt-${tv}`}
+              x={PAD_L - 8}
+              y={yOf(tv) + 4}
+              textAnchor="end"
+              fill="#8e887f"
+              fontSize="10"
+              className="font-mono"
+            >
+              {tv}
+            </text>
+          ))}
+          {/* X-axis labels */}
+          {series.map((s, i) => {
+            const step = rangeDays === 14 ? 2 : 5;
+            if (i % step !== 0 && i !== series.length - 1) return null;
+            return (
+              <text
+                key={`xl-${s.key}`}
+                x={xOf(i)}
+                y={H - 8}
+                textAnchor="middle"
+                fill="#8e887f"
+                fontSize="10"
+              >
+                {s.label}
+              </text>
+            );
+          })}
+
+          {/* Lines */}
+          <path d={pendingPath} fill="none" stroke="#2563eb" strokeWidth={2} />
+          <path d={progressPath} fill="none" stroke="#06b6d4" strokeWidth={2} />
+
+          {/* Highlighted point rings */}
+          {activePoint && (
+            <>
+              <circle
+                cx={xOf(activeIdx)}
+                cy={yOf(activePoint.pending)}
+                r={8}
+                fill="#2563eb"
+                fillOpacity={0.14}
+              />
+              <circle
+                cx={xOf(activeIdx)}
+                cy={yOf(activePoint.pending)}
+                r={4}
+                fill="#2563eb"
+              />
+              <circle
+                cx={xOf(activeIdx)}
+                cy={yOf(activePoint.inProgress)}
+                r={8}
+                fill="#06b6d4"
+                fillOpacity={0.16}
+              />
+              <circle
+                cx={xOf(activeIdx)}
+                cy={yOf(activePoint.inProgress)}
+                r={4}
+                fill="#06b6d4"
+              />
+            </>
+          )}
+
+          {/* Invisible hover columns */}
+          {series.map((s, i) => (
+            <rect
+              key={`hit-${s.key}`}
+              x={xOf(i) - plotW / series.length / 2}
+              y={PAD_T}
+              width={plotW / series.length}
+              height={plotH}
+              fill="transparent"
+              onMouseEnter={() => setHoverIdx(i)}
+              onClick={() => setHoverIdx(i)}
+            />
+          ))}
+        </svg>
+
+        {/* Floating Tooltip Card */}
+        {activePoint && (
+          <div className="pointer-events-none absolute right-4 top-2 rounded-xl border border-[#e5ded2] bg-white px-3.5 py-2.5 text-xs shadow-lg">
+            <p className="mb-1 text-[10px] font-semibold text-[#78716c]">{activePoint.label}</p>
+            <div className="flex items-center justify-between gap-5">
+              <span className="inline-flex items-center gap-1.5 text-[#44403c]">
+                <span className="h-2 w-2 rounded-full bg-[#2563eb]" /> Pending
+              </span>
+              <span className="font-mono font-bold text-[#161614]">{activePoint.pending}</span>
+            </div>
+            <div className="mt-1 flex items-center justify-between gap-5">
+              <span className="inline-flex items-center gap-1.5 text-[#44403c]">
+                <span className="h-2 w-2 rounded-full bg-[#06b6d4]" /> In Progress
+              </span>
+              <span className="font-mono font-bold text-[#161614]">{activePoint.inProgress}</span>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function AdminOverviewPage() {
   const qc = useQueryClient();
   const [selectedDeptBar, setSelectedDeptBar] = useState<number>(0);
@@ -91,6 +315,15 @@ export default function AdminOverviewPage() {
   const alertsQ = useQuery({
     queryKey: ["sla-alerts"],
     queryFn: api.listSlaAlerts,
+    staleTime: 30_000,
+  });
+  const grievancesQ = useQuery({
+    queryKey: ["overview-trend-grievances"],
+    queryFn: () => {
+      const p = new URLSearchParams();
+      p.set("limit", "200");
+      return api.listGrievances(p);
+    },
     staleTime: 30_000,
   });
 
@@ -132,16 +365,13 @@ export default function AdminOverviewPage() {
                 <div key={i} className="h-28 animate-pulse rounded-2xl bg-[#e6dfd4]" />
               ))}
             </div>
-            <div className="grid gap-4 lg:grid-cols-12">
-              <div className="h-72 animate-pulse rounded-2xl bg-[#e6dfd4] lg:col-span-8" />
-              <div className="h-72 animate-pulse rounded-2xl bg-[#e6dfd4] lg:col-span-4" />
-            </div>
+            <div className="h-64 animate-pulse rounded-2xl bg-[#e6dfd4]" />
           </div>
         )}
 
         {o && (
           <>
-            {/* Top 3 KPI Bento Cards */}
+            {/* Top 3 KPI Cards */}
             <div className="grid gap-3.5 md:grid-cols-3">
               <Link
                 href="/officer/queue"
@@ -223,6 +453,9 @@ export default function AdminOverviewPage() {
               </div>
             </div>
 
+            {/* Dual-Line Trend Chart (Pending vs In Progress) */}
+            <TotalComplaintsLineChart grievances={grievancesQ.data || []} />
+
             {/* Middle Row: Capsule Bar Chart + Semi-Circle Gauge */}
             <div className="grid gap-4 lg:grid-cols-12">
               <div className="rounded-2xl border border-[#e5ded2] bg-white p-5 shadow-xs lg:col-span-8">
@@ -238,7 +471,10 @@ export default function AdminOverviewPage() {
 
                 <div className="mt-6 flex h-56 items-end justify-around gap-3 px-1 pt-9">
                   {topDepts.map((d, idx) => {
-                    const pct = Math.max(d.open_count > 0 ? 12 : 4, Math.round((d.open_count / maxOpen) * 100));
+                    const pct = Math.max(
+                      d.open_count > 0 ? 12 : 4,
+                      Math.round((d.open_count / maxOpen) * 100)
+                    );
                     const isSel = idx === selectedDeptBar;
                     return (
                       <button
