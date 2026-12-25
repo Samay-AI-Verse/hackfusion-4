@@ -48,6 +48,18 @@ class BackendSettings(BaseSettings):
     smtp_starttls: bool = True
     smtp_use_ssl: bool = False
 
+    # Meta WhatsApp Cloud API
+    whatsapp_verify_token: str = ""
+    whatsapp_app_secret: str = ""
+    whatsapp_access_token: str = ""
+    whatsapp_phone_number_id: str = ""
+    whatsapp_graph_api_version: str = "v23.0"
+    whatsapp_template_citizen_submitted: str = ""
+    whatsapp_template_citizen_status: str = ""
+    whatsapp_template_staff_assignment: str = ""
+    whatsapp_template_staff_status: str = ""
+    whatsapp_template_language: str = "en_US"
+
     # Databases
     database_url: str = "postgresql+asyncpg://samadhan:samadhan_dev_password@localhost:5432/samadhan_setu"
     sync_database_url: str = "postgresql+psycopg://samadhan:samadhan_dev_password@localhost:5432/samadhan_setu"

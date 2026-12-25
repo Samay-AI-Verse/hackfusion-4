@@ -6,10 +6,8 @@ import hashlib
 import logging
 import secrets
 import smtplib
-import ssl
 import uuid
 from datetime import datetime, timedelta, timezone
-from email.message import EmailMessage
 from urllib.parse import urlencode
 
 from fastapi import HTTPException, status
@@ -18,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import BackendSettings
 from app.core.security import hash_password
+from app.services.email_transport import send_email
 from database.schema import PasswordResetToken, User, UserSession
 
 logger = logging.getLogger(__name__)
@@ -38,36 +37,15 @@ def _ensure_smtp_configured(settings: BackendSettings) -> None:
 
 
 def _send_reset_email(settings: BackendSettings, recipient: str, reset_url: str) -> None:
-    message = EmailMessage()
-    message["Subject"] = "Reset your SamadhanSetu password"
-    message["From"] = settings.smtp_from_email
-    message["To"] = recipient
-    message.set_content(
+    send_email(
+        settings,
+        recipient,
+        "Reset your SamadhanSetu password",
         "We received a request to reset your SamadhanSetu password.\n\n"
         f"Use this one-time link within {settings.password_reset_expire_minutes} minutes:\n"
         f"{reset_url}\n\n"
-        "If you did not request this, you can ignore this email."
+        "If you did not request this, you can ignore this email.",
     )
-
-    context = ssl.create_default_context()
-    if settings.smtp_use_ssl:
-        with smtplib.SMTP_SSL(
-            settings.smtp_host,
-            settings.smtp_port,
-            timeout=10,
-            context=context,
-        ) as smtp:
-            if settings.smtp_username:
-                smtp.login(settings.smtp_username, settings.smtp_password)
-            smtp.send_message(message)
-        return
-
-    with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10) as smtp:
-        if settings.smtp_starttls:
-            smtp.starttls(context=context)
-        if settings.smtp_username:
-            smtp.login(settings.smtp_username, settings.smtp_password)
-        smtp.send_message(message)
 
 
 def request_password_reset(session: Session, email: str, settings: BackendSettings) -> str:

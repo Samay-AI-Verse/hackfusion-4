@@ -249,8 +249,9 @@ def assign_grievance(
     req: AssignGrievanceRequest,
     db: Session = Depends(get_db),
     actor: AuthenticatedUser = Depends(require_roles("OFFICER", "ADMIN")),
+    settings: BackendSettings = Depends(get_settings),
 ) -> GrievanceSummaryItem:
-    return grievance_service.reassign_grievance(db, grievance_id, req, actor)
+    return grievance_service.reassign_grievance(db, grievance_id, req, actor, settings)
 
 
 @router.patch("/{grievance_id}/status", response_model=GrievanceSummaryItem)
@@ -259,8 +260,9 @@ def update_status(
     req: UpdateStatusRequest,
     db: Session = Depends(get_db),
     actor: AuthenticatedUser = Depends(require_roles("OFFICER", "ADMIN")),
+    settings: BackendSettings = Depends(get_settings),
 ) -> GrievanceSummaryItem:
-    return grievance_service.update_grievance_status(db, grievance_id, req, actor)
+    return grievance_service.update_grievance_status(db, grievance_id, req, actor, settings)
 
 
 @router.post("/{grievance_id}/feedback", response_model=GrievanceSummaryItem)
@@ -269,5 +271,6 @@ def submit_feedback(
     req: CitizenFeedbackRequest,
     db: Session = Depends(get_db),
     actor: AuthenticatedUser = Depends(require_roles("CITIZEN", "DEPARTMENT", "OFFICER", "ADMIN")),
+    settings: BackendSettings = Depends(get_settings),
 ) -> GrievanceSummaryItem:
-    return grievance_service.record_citizen_feedback(db, grievance_id, req, actor)
+    return grievance_service.record_citizen_feedback(db, grievance_id, req, actor, settings)

@@ -187,6 +187,8 @@ def me(
         preferred_language=user.preferred_language,
         account_status=user.account_status,  # type: ignore[arg-type]
         gender=db_user.gender if db_user else None,
+        phone_number=db_user.phone_number if db_user else None,
+        email_notifications_enabled=db_user.email_notifications_enabled if db_user else False,
     )
 
 

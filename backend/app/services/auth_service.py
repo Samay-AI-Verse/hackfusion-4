@@ -84,6 +84,8 @@ def _to_token_response(
             preferred_language=user.preferred_language,
             account_status=user.account_status,  # type: ignore[arg-type]
             gender=getattr(user, "gender", None),
+            phone_number=user.phone_number,
+            email_notifications_enabled=user.email_notifications_enabled,
         ),
     )
 
@@ -101,6 +103,7 @@ def register_citizen(session: Session, req: RegisterRequest, settings: BackendSe
         password_hash=hash_password(req.password),
         full_name=req.full_name.strip(),
         phone_number=req.phone_number,
+        email_notifications_enabled=req.email_notifications_enabled,
         role="CITIZEN",
         department_id=None,
         preferred_language=req.preferred_language,
@@ -137,6 +140,7 @@ def register_official(session: Session, req: OfficialRegisterRequest) -> Officia
         password_hash=hash_password(req.password),
         full_name=req.full_name.strip(),
         phone_number=req.phone_number,
+        email_notifications_enabled=req.email_notifications_enabled,
         designation=req.designation,
         employee_id=req.employee_id,
         role=req.role,
@@ -171,6 +175,8 @@ def register_official(session: Session, req: OfficialRegisterRequest) -> Officia
             preferred_language=user.preferred_language,
             account_status=user.account_status,  # type: ignore[arg-type]
             gender=getattr(user, "gender", None),
+            phone_number=user.phone_number,
+            email_notifications_enabled=user.email_notifications_enabled,
         ),
     )
 
@@ -412,6 +418,8 @@ def request_official_upgrade(
             preferred_language=user.preferred_language,
             account_status=user.account_status,  # type: ignore[arg-type]
             gender=getattr(user, "gender", None),
+            phone_number=user.phone_number,
+            email_notifications_enabled=user.email_notifications_enabled,
         ),
     )
 

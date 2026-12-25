@@ -490,6 +490,8 @@ def _token_response(user: User, settings: BackendSettings, session: Session) -> 
             preferred_language=user.preferred_language,
             account_status=user.account_status,  # type: ignore[arg-type]
             gender=getattr(user, "gender", None),
+            phone_number=user.phone_number,
+            email_notifications_enabled=user.email_notifications_enabled,
         ),
     )
 
@@ -755,6 +757,7 @@ def complete_google_registration(
         password_hash=hash_password(req.password),
         full_name=req.full_name.strip(),
         phone_number=req.phone_number,
+        email_notifications_enabled=req.email_notifications_enabled,
         designation=req.designation,
         employee_id=req.employee_id,
         role=selected_role,
@@ -818,6 +821,8 @@ def complete_google_registration(
                 preferred_language=user.preferred_language,
                 account_status=user.account_status,  # type: ignore[arg-type]
                 gender=user.gender,
+                phone_number=user.phone_number,
+                email_notifications_enabled=user.email_notifications_enabled,
             ),
             pending_approval=True,
             message=approval_msg,

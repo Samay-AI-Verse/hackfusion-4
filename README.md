@@ -86,6 +86,41 @@ samadhan-setu/
 
 Official account access follows a two-step approval: a new Department account remains locked until an Admin approves it; an Officer account remains locked until an approved Department manager approves it. New grievances are routed to their policy-selected department and, when an approved officer is available, assigned to the least-loaded officer in that department.
 
+### WhatsApp & Notification Setup
+
+The platform includes a separate, opt-in Meta WhatsApp Cloud API integration. It supports:
+
+- Citizen WhatsApp opt-in, complaint drafting/submission, status tracking, and `STOP` opt-out.
+- Automatic submission confirmation and status email/WhatsApp delivery.
+- Least-loaded approved officer assignment plus department/officer WhatsApp assignment notifications.
+- Signed WhatsApp `ACCEPT <token>` / `ACK <token>` staff actions with expiry and one-time use.
+- Durable `notification_deliveries` with retry state and duplicate-event protection.
+
+Configure these values in `infrastructure/.env`:
+
+```env
+SMTP_HOST=
+SMTP_PORT=587
+SMTP_USERNAME=
+SMTP_PASSWORD=
+SMTP_FROM_EMAIL=
+SMTP_STARTTLS=true
+SMTP_USE_SSL=false
+
+WHATSAPP_VERIFY_TOKEN=
+WHATSAPP_APP_SECRET=
+WHATSAPP_ACCESS_TOKEN=
+WHATSAPP_PHONE_NUMBER_ID=
+WHATSAPP_GRAPH_API_VERSION=v23.0
+WHATSAPP_TEMPLATE_CITIZEN_SUBMITTED=
+WHATSAPP_TEMPLATE_CITIZEN_STATUS=
+WHATSAPP_TEMPLATE_STAFF_ASSIGNMENT=
+WHATSAPP_TEMPLATE_STAFF_STATUS=
+WHATSAPP_TEMPLATE_LANGUAGE=en_US
+```
+
+Create and approve the WhatsApp templates in Meta, register the public HTTPS webhook at `POST /api/v1/integrations/whatsapp/webhook`, and configure the matching `GET` verification URL. Meta requires a public HTTPS callback; use a tunnel such as ngrok only for local testing. Real delivery stays disabled until access token, phone number ID, app secret, and templates are configured.
+
 ### Standalone AI Core API (`http://localhost:8001` · Swagger: `/docs`)
 
 - `GET /health` — Verifies Groq and Langfuse configuration

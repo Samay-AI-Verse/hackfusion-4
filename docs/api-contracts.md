@@ -2,6 +2,13 @@
 
 Unified REST contract consumed identically by `samadhan-setu/web-dashboard/` and `samadhan-mobile/`.
 
+## Communications & WhatsApp
+- `GET /api/v1/communications/preferences` / `PATCH /api/v1/communications/preferences` — Read or update email/phone grievance notification preferences. The WhatsApp opt-in is completed separately through the verified WhatsApp conversation.
+- `GET /api/v1/integrations/whatsapp/webhook` — Meta webhook verification using `WHATSAPP_VERIFY_TOKEN`.
+- `POST /api/v1/integrations/whatsapp/webhook` — Signature-verified Meta inbound event endpoint for consent, complaint drafting/submission, public tracking, opt-out, and secured staff assignment acknowledgement.
+- Outbound email/WhatsApp deliveries are persisted and retried through `notification_deliveries`; WhatsApp provider credentials and approved templates are required for real delivery.
+- WhatsApp complaint/chat endpoints do not bypass backend RBAC, policy gates, or idempotent grievance submission.
+
 ## Authentication & Catalog
 - `POST /api/v1/auth/register` — Register citizen account (email + bcrypt password + preferred language `en|hi|mr`).
 - `GET /api/v1/auth/departments` — Public department ID/name options used by official registration.

@@ -34,6 +34,7 @@ from app.schemas.grievances import (
     WorkOrderItem,
 )
 from app.services.engine_factory import build_ai_engine, get_shared_encoder
+from app.services.notification_service import queue_grievance_notifications
 from database.schema import (
     AuditLog,
     ClusterMember,
@@ -879,6 +880,25 @@ def submit_grievance(
             session.flush()
             follow_up_draft_id = follow_up.id
 
+    notification_event_id = f"submitted:{req.idempotency_key}"
+    queue_grievance_notifications(
+        session,
+        grv,
+        settings,
+        event="submitted",
+        event_id=notification_event_id,
+    )
+    for additional in additional_grievances:
+        additional_grv = session.get(Grievance, additional.id)
+        if additional_grv is not None:
+            queue_grievance_notifications(
+                session,
+                additional_grv,
+                settings,
+                event="submitted",
+                event_id=f"{notification_event_id}:{additional_grv.id}",
+            )
+
     session.commit()
     session.refresh(grv)
 
@@ -968,6 +988,13 @@ def decide_human_approval(
             )
         )
 
+    queue_grievance_notifications(
+        session,
+        grv,
+        settings,
+        event="assignment",
+        event_id=f"hitl-approval:{approval.id}",
+    )
     session.commit()
     return ApprovalDecisionResponse(
         approval_id=approval.id,
@@ -1214,6 +1241,7 @@ def reassign_grievance(
     grievance_id: uuid.UUID,
     req: AssignGrievanceRequest,
     actor: AuthenticatedUser,
+    settings: BackendSettings,
 ) -> GrievanceSummaryItem:
     grv = session.get(Grievance, grievance_id)
     if grv is None:
@@ -1238,6 +1266,13 @@ def reassign_grievance(
             reasoning_summary=f"Reassigned {old_dept} -> {dept.department_id}: {req.reason}",
         )
     )
+    queue_grievance_notifications(
+        session,
+        grv,
+        settings,
+        event="assignment",
+        event_id=f"assignment:{uuid.uuid4()}",
+    )
     session.commit()
     session.refresh(grv)
     return _to_summary(grv)
@@ -1248,6 +1283,7 @@ def update_grievance_status(
     grievance_id: uuid.UUID,
     req: UpdateStatusRequest,
     actor: AuthenticatedUser,
+    settings: BackendSettings,
 ) -> GrievanceSummaryItem:
     grv = session.get(Grievance, grievance_id)
     if grv is None:
@@ -1299,6 +1335,13 @@ def update_grievance_status(
                 message=f"Your grievance {grv.tracking_code} status is now '{req.new_status}'.",
             )
         )
+    queue_grievance_notifications(
+        session,
+        grv,
+        settings,
+        event="status",
+        event_id=f"status:{uuid.uuid4()}",
+    )
     session.commit()
     session.refresh(grv)
     return _to_summary(grv)
@@ -1309,6 +1352,7 @@ def record_citizen_feedback(
     grievance_id: uuid.UUID,
     req: CitizenFeedbackRequest,
     actor: AuthenticatedUser,
+    settings: BackendSettings,
 ) -> GrievanceSummaryItem:
     grv = session.get(Grievance, grievance_id)
     if grv is None:
@@ -1356,6 +1400,13 @@ def record_citizen_feedback(
             affected_record=grv.tracking_code,
             reasoning_summary=notes,
         )
+    )
+    queue_grievance_notifications(
+        session,
+        grv,
+        settings,
+        event="status",
+        event_id=f"feedback:{uuid.uuid4()}",
     )
     session.commit()
     session.refresh(grv)

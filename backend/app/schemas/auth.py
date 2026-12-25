@@ -17,12 +17,13 @@ class RegisterRequest(BaseModel):
     password: str = Field(min_length=8, max_length=128)
     full_name: str = Field(min_length=2, max_length=160)
     phone_number: str | None = None
+    email_notifications_enabled: bool = False
     preferred_language: Literal["en", "hi", "mr"] = "en"
 
     @field_validator("phone_number")
     @classmethod
     def _clean_phone(cls, value: str | None) -> str | None:
-        return _normalize_indian_mobile(value) if value else None
+        return normalize_indian_mobile(value) if value else None
 
     @field_validator("full_name")
     @classmethod
@@ -33,7 +34,7 @@ class RegisterRequest(BaseModel):
         return cleaned
 
 
-def _normalize_indian_mobile(value: str) -> str:
+def normalize_indian_mobile(value: str) -> str:
     digits = re.sub(r"\D", "", value or "")
     if len(digits) == 12 and digits.startswith("91"):
         digits = digits[2:]
@@ -60,11 +61,12 @@ class OfficialRegisterRequest(OfficialVerificationFields):
     phone_number: str
     role: Literal["DEPARTMENT", "OFFICER"]
     department_id: str = Field(min_length=1, max_length=16)
+    email_notifications_enabled: bool = False
 
     @field_validator("phone_number")
     @classmethod
     def _clean_phone(cls, value: str) -> str:
-        return _normalize_indian_mobile(value)
+        return normalize_indian_mobile(value)
 
     @field_validator("full_name")
     @classmethod
@@ -129,6 +131,8 @@ class UserProfile(BaseModel):
     preferred_language: str
     account_status: Literal["PENDING", "APPROVED", "REJECTED"] = "APPROVED"
     gender: str | None = None
+    phone_number: str | None = None
+    email_notifications_enabled: bool = False
 
 
 class OfficialRegistrationResponse(BaseModel):
@@ -160,6 +164,7 @@ class GoogleCompleteRegistrationRequest(OfficialVerificationFields):
     department_id: str | None = Field(default=None, max_length=16)
     gender: Literal["Male", "Female", "Other", "Prefer not to say"] | None = None
     phone_number: str
+    email_notifications_enabled: bool = False
     preferred_language: Literal["en", "hi", "mr"] = "en"
     password: str = Field(min_length=8, max_length=128)
     confirm_password: str = Field(min_length=8, max_length=128)
@@ -167,7 +172,7 @@ class GoogleCompleteRegistrationRequest(OfficialVerificationFields):
     @field_validator("phone_number")
     @classmethod
     def _clean_phone(cls, value: str) -> str:
-        return _normalize_indian_mobile(value)
+        return normalize_indian_mobile(value)
 
     @field_validator("full_name")
     @classmethod
