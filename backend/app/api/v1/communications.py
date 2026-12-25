@@ -7,6 +7,8 @@ import hmac
 import json
 import logging
 import re
+import secrets
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
@@ -20,8 +22,10 @@ from app.core.security import AuthenticatedUser, get_current_user
 from app.schemas.communications import (
     NotificationPreferencesRequest,
     NotificationPreferencesResponse,
+    WhatsAppLinkChallengeResponse,
 )
-from database.schema import User, WhatsAppContact, WhatsAppInboundEvent
+from app.schemas.auth import normalize_indian_mobile
+from database.schema import User, WhatsAppContact, WhatsAppInboundEvent, WhatsAppLinkChallenge
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Communications"])
@@ -99,6 +103,73 @@ def update_notification_preferences(
     session.commit()
     session.refresh(user)
     return _preferences_response(session, user)
+
+
+@router.post(
+    "/communications/whatsapp/link-code",
+    response_model=WhatsAppLinkChallengeResponse,
+)
+def create_whatsapp_link_challenge(
+    session: Session = Depends(get_db),
+    actor: AuthenticatedUser = Depends(get_current_user),
+    settings: BackendSettings = Depends(get_settings),
+) -> WhatsAppLinkChallengeResponse:
+    user = session.scalar(select(User).where(User.id == actor.id).with_for_update())
+    if user is None:
+        raise HTTPException(status_code=404, detail="Account not found.")
+    if user.role == "ADMIN" or user.account_status != "APPROVED":
+        raise HTTPException(status_code=403, detail="This account cannot link a WhatsApp number.")
+    if not user.phone_number:
+        raise HTTPException(status_code=422, detail="Add your mobile number to your account first.")
+
+    phone = f"91{normalize_indian_mobile(user.phone_number)}"
+    existing_owner = session.scalar(
+        select(User.id)
+        .where(User.phone_number == phone[2:], User.id != user.id, User.is_whatsapp_guest.is_(False))
+        .limit(1)
+    )
+    if existing_owner is not None:
+        raise HTTPException(status_code=409, detail="This mobile number is linked to another account.")
+
+    now = datetime.now(timezone.utc)
+    recent = session.scalar(
+        select(WhatsAppLinkChallenge.id)
+        .where(
+            WhatsAppLinkChallenge.user_id == user.id,
+            WhatsAppLinkChallenge.created_at >= now - timedelta(minutes=1),
+        )
+        .limit(1)
+    )
+    if recent is not None:
+        raise HTTPException(status_code=429, detail="Wait one minute before requesting another link code.")
+
+    for previous in session.scalars(
+        select(WhatsAppLinkChallenge)
+        .where(WhatsAppLinkChallenge.user_id == user.id, WhatsAppLinkChallenge.consumed_at.is_(None))
+        .with_for_update()
+    ).all():
+        previous.consumed_at = now
+
+    code = f"{secrets.randbelow(100_000_000):08d}"
+    expires_at = now + timedelta(minutes=5)
+    session.add(
+        WhatsAppLinkChallenge(
+            user_id=user.id,
+            phone_number=phone,
+            code_hash=hmac.digest(
+                settings.jwt_secret_key.encode("utf-8"),
+                f"whatsapp-link:{phone}:{code}".encode("ascii"),
+                "sha256",
+            ).hex(),
+            expires_at=expires_at,
+        )
+    )
+    session.commit()
+    return WhatsAppLinkChallengeResponse(
+        phone_number=phone,
+        command=f"LINK {code}",
+        expires_at=expires_at,
+    )
 
 
 @router.get("/integrations/whatsapp/webhook")

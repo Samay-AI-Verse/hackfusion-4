@@ -4,6 +4,7 @@ Unified REST contract consumed identically by `samadhan-setu/web-dashboard/` and
 
 ## Communications & WhatsApp
 - `GET /api/v1/communications/preferences` / `PATCH /api/v1/communications/preferences` — Read or update email/phone grievance notification preferences. The WhatsApp opt-in is completed separately through the verified WhatsApp conversation.
+- `POST /api/v1/communications/whatsapp/link-code` — Authenticated endpoint that returns a five-minute, one-time `LINK <code>` command for the account's registered phone number. Send it from that WhatsApp number to link the contact; codes allow at most five guesses, and requests are limited to one per minute.
 - `GET /api/v1/integrations/whatsapp/webhook` — Meta webhook verification using `WHATSAPP_VERIFY_TOKEN`.
 - `POST /api/v1/integrations/whatsapp/webhook` — Signature-verified Meta inbound event endpoint for consent, complaint drafting/submission, public tracking, opt-out, and secured staff assignment acknowledgement.
 - Outbound email/WhatsApp deliveries are persisted and retried through `notification_deliveries`; WhatsApp provider credentials and approved templates are required for real delivery.

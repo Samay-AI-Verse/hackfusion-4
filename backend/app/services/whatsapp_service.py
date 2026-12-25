@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import logging
 import re
 import secrets
@@ -22,15 +23,19 @@ from database.schema import (
     AuditLog,
     Grievance,
     GrievanceDraft,
+    Notification,
+    NotificationDelivery,
     User,
     WhatsAppActionToken,
     WhatsAppContact,
     WhatsAppInboundEvent,
+    WhatsAppLinkChallenge,
 )
 
 logger = logging.getLogger(__name__)
 _ACCEPT_COMMAND = re.compile(r"^(ACCEPT|ACK)\s+([A-Z0-9]{12})$", re.IGNORECASE)
 _TRACK_COMMAND = re.compile(r"^TRACK(?:\s+([A-Z0-9-]{4,32}))?$", re.IGNORECASE)
+_LINK_COMMAND = re.compile(r"^LINK\s+(\d{8})$", re.IGNORECASE)
 
 
 def canonical_phone(value: str) -> str:
@@ -66,14 +71,6 @@ def _actor(user: User) -> AuthenticatedUser:
     )
 
 
-def _lookup_user_by_phone(session: Session, phone: str) -> list[User]:
-    return list(
-        session.scalars(
-            select(User).where(User.phone_number == _phone_local(phone)).order_by(User.created_at)
-        ).all()
-    )
-
-
 def _find_or_create_contact(
     session: Session,
     phone: str,
@@ -82,26 +79,19 @@ def _find_or_create_contact(
     if contact is not None:
         return contact
 
-    matches = _lookup_user_by_phone(session, phone)
-    linked_user = matches[0] if len(matches) == 1 and matches[0].role != "ADMIN" else None
     contact = WhatsAppContact(
         phone_number=phone,
-        user_id=linked_user.id if linked_user else None,
-        display_name=linked_user.full_name if linked_user else None,
         onboarding_state="CONSENT",
     )
     session.add(contact)
     session.flush()
-    if len(matches) > 1:
-        contact.onboarding_state = "BLOCKED"
     return contact
 
 
 def _new_whatsapp_citizen(session: Session, contact: WhatsAppContact, full_name: str) -> User:
     phone = _phone_local(contact.phone_number)
-    email_hash = hashlib.sha256(contact.phone_number.encode("ascii")).hexdigest()[:32]
     user = User(
-        email=f"whatsapp-{email_hash}@noemail.invalid",
+        email=f"whatsapp-{secrets.token_hex(16)}@noemail.invalid",
         password_hash=hash_password(secrets.token_urlsafe(48)),
         full_name=full_name,
         role="CITIZEN",
@@ -109,6 +99,7 @@ def _new_whatsapp_citizen(session: Session, contact: WhatsAppContact, full_name:
         preferred_language="en",
         account_status="APPROVED",
         is_demo_account=False,
+        is_whatsapp_guest=True,
     )
     session.add(user)
     session.flush()
@@ -236,6 +227,110 @@ def _process_staff_action(
     return f"Confirmed for {grievance.tracking_code}. Thank you."
 
 
+def _process_link_command(
+    session: Session,
+    event: WhatsAppInboundEvent,
+    contact: WhatsAppContact,
+    message: str,
+    settings: BackendSettings,
+) -> str | None:
+    match = _LINK_COMMAND.fullmatch(message)
+    if match is None:
+        return None
+
+    phone = canonical_phone(event.from_phone)
+    now = datetime.now(timezone.utc)
+    challenge = session.scalar(
+        select(WhatsAppLinkChallenge)
+        .where(
+            WhatsAppLinkChallenge.phone_number == phone,
+            WhatsAppLinkChallenge.consumed_at.is_(None),
+            WhatsAppLinkChallenge.expires_at > now,
+            WhatsAppLinkChallenge.failed_attempts < 5,
+        )
+        .order_by(WhatsAppLinkChallenge.created_at.desc())
+        .with_for_update()
+        .limit(1)
+    )
+    if challenge is None:
+        return "Link code is invalid or expired. Sign in to your SamadhanSetu account and request a new code."
+
+    candidate_hash = hmac.digest(
+        settings.jwt_secret_key.encode("utf-8"),
+        f"whatsapp-link:{phone}:{match.group(1)}".encode("ascii"),
+        "sha256",
+    ).hex()
+    if not hmac.compare_digest(challenge.code_hash, candidate_hash):
+        challenge.failed_attempts += 1
+        if challenge.failed_attempts >= 5:
+            challenge.consumed_at = now
+        return "Link code is invalid or expired. Check the code and try again."
+
+    user = session.get(User, challenge.user_id)
+    if (
+        user is None
+        or user.role == "ADMIN"
+        or user.account_status != "APPROVED"
+        or not user.phone_number
+        or _phone_local(user.phone_number) != _phone_local(phone)
+    ):
+        challenge.consumed_at = now
+        return "This account cannot be linked to that WhatsApp number."
+
+    other_contact = session.scalar(
+        select(WhatsAppContact).where(
+            WhatsAppContact.user_id == user.id,
+            WhatsAppContact.id != contact.id,
+        )
+    )
+    if other_contact is not None:
+        challenge.consumed_at = now
+        return "This account already has a different WhatsApp number linked. Update it from the account settings first."
+
+    if contact.user_id is not None and contact.user_id != user.id:
+        guest = session.get(User, contact.user_id)
+        if guest is None or not guest.is_whatsapp_guest:
+            challenge.consumed_at = now
+            return "This WhatsApp number is already linked to a different account. Contact support."
+        for grievance in session.scalars(
+            select(Grievance).where(Grievance.citizen_id == guest.id).with_for_update()
+        ).all():
+            grievance.citizen_id = user.id
+        for draft in session.scalars(
+            select(GrievanceDraft).where(GrievanceDraft.citizen_id == guest.id)
+        ).all():
+            draft.citizen_id = user.id
+        for notice in session.scalars(
+            select(Notification).where(Notification.user_id == guest.id)
+        ).all():
+            notice.user_id = user.id
+        for delivery in session.scalars(
+            select(NotificationDelivery).where(NotificationDelivery.recipient_user_id == guest.id)
+        ).all():
+            delivery.recipient_user_id = user.id
+        guest.phone_number = None
+        guest.account_status = "REJECTED"
+
+    challenge.consumed_at = now
+    contact.user_id = user.id
+    contact.display_name = user.full_name
+    contact.onboarding_state = "ACTIVE"
+    contact.whatsapp_opted_in = True
+    session.add(
+        AuditLog(
+            actor="SYSTEM",
+            actor_user_id=user.id,
+            action_type="WHATSAPP_PHONE_VERIFIED",
+            affected_record=phone,
+            reasoning_summary="Account holder proved control of the registered WhatsApp number with a one-time code.",
+        )
+    )
+    return (
+        f"WhatsApp is securely linked to {user.full_name}. Complaint updates can now be sent here. "
+        "Send STATUS to track your complaints or a message to file one. Send STOP to opt out."
+    )
+
+
 def _handle_message(
     session: Session,
     event: WhatsAppInboundEvent,
@@ -244,6 +339,10 @@ def _handle_message(
 ) -> str:
     message = _event_text(event)
     upper = message.upper()
+
+    link_response = _process_link_command(session, event, contact, message, settings)
+    if link_response is not None:
+        return link_response
 
     if upper in {"STOP", "UNSUBSCRIBE", "QUIT"}:
         contact.whatsapp_opted_in = False

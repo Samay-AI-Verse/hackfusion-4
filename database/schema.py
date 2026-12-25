@@ -117,6 +117,7 @@ class User(Base):
     role: Mapped[str] = mapped_column(String(24), nullable=False)  # CITIZEN | OFFICER | ADMIN
     phone_number: Mapped[str | None] = mapped_column(String(20), nullable=True)
     email_notifications_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_whatsapp_guest: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     account_status: Mapped[str] = mapped_column(String(16), nullable=False, default="APPROVED")
     department_id: Mapped[str | None] = mapped_column(
         String(16), ForeignKey("departments.department_id", ondelete="SET NULL"), nullable=True
@@ -469,6 +470,22 @@ class WhatsAppActionToken(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class WhatsAppLinkChallenge(Base):
+    __tablename__ = "whatsapp_link_challenges"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    phone_number: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
+    code_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    failed_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
 
 
 
