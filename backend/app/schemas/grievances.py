@@ -160,6 +160,13 @@ class HumanApprovalItem(BaseModel):
     created_at: datetime
 
 
+class GenerateSummaryResponse(BaseModel):
+    grievance_id: UUID
+    ai_summary: str
+    model_used: str
+    cached: bool = False
+
+
 class GrievanceDetailResponse(BaseModel):
     grievance: GrievanceSummaryItem
     complaint_text: str
@@ -342,6 +349,7 @@ __all__ = [
     "CreateGrievanceResponse",
     "DepartmentRecord",
     "DepartmentWorkloadItem",
+    "GenerateSummaryResponse",
     "GrievanceDetailResponse",
     "GrievanceSummaryItem",
     "HealthReadinessResponse",

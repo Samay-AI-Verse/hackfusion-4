@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from typing import Any, Literal
 
@@ -143,6 +144,60 @@ def _combine_citizen_text(history: list[ChatTurn], latest_text: str) -> str:
     return "\n".join(citizen_msgs) if citizen_msgs else latest
 
 
+_DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
+_BARE_DURATION_NUM_RE = re.compile(r"^\s*(\d{1,4})\s*[.!?]*\s*$")
+_NUM_UNIT_DURATION_RE = re.compile(
+    r"^\s*(?:for|from|since|past|last|about|around|lagbhag|pichle|magchya|गेल्या|पिछले)?\s*"
+    r"(\d{1,4})\s*"
+    r"(days?|d|divas\w*|divs\w*|din\w*|weeks?|wk\w*|aathavd\w*|athavd\w*|haft\w*|months?|mahin\w*|hours?|hrs?|taas|tas|दिवस|दिन|आठवड[ेा]|सप्ताह|महिन[ेा]|महीन[ेा]|तास)"
+    r"(?:\s+\w+){0,3}\s*[.!?]*\s*$",
+    re.IGNORECASE,
+)
+
+
+def _format_duration_unit(num_str: str, raw_unit: str | None) -> str:
+    num = int(num_str)
+    if not raw_unit:
+        return "1 day" if num == 1 else f"{num} days"
+    u = raw_unit.lower()
+    if u.startswith(("wk", "week", "aathavd", "athavd", "haft")) or "आठवड" in u or "सप्ताह" in u:
+        return "1 week" if num == 1 else f"{num} weeks"
+    if u.startswith(("month", "mahin")) or "महिन" in u or "महीन" in u:
+        return "1 month" if num == 1 else f"{num} months"
+    if u.startswith(("hour", "hr", "taas", "tas")) or "तास" in u:
+        return "1 hour" if num == 1 else f"{num} hours"
+    return "1 day" if num == 1 else f"{num} days"
+
+
+def _normalize_contextual_duration(
+    raw_text: str,
+    raw_duration: str | None,
+    *,
+    already_asked_duration: bool,
+) -> str | None:
+    """Normalize bare/colloquial Marathi, Hindi, and English durations when answering a duration prompt."""
+    if raw_duration:
+        dur_norm = raw_duration.translate(_DEVANAGARI_DIGITS).strip()
+        m_bare_dur = _BARE_DURATION_NUM_RE.fullmatch(dur_norm)
+        if m_bare_dur and 1 <= int(m_bare_dur.group(1)) <= 3650:
+            return _format_duration_unit(m_bare_dur.group(1), None)
+        return raw_duration
+
+    if not already_asked_duration or not raw_text:
+        return None
+
+    text_norm = raw_text.translate(_DEVANAGARI_DIGITS).strip()
+    m_bare = _BARE_DURATION_NUM_RE.fullmatch(text_norm)
+    if m_bare and 1 <= int(m_bare.group(1)) <= 3650:
+        return _format_duration_unit(m_bare.group(1), None)
+
+    m_unit = _NUM_UNIT_DURATION_RE.fullmatch(text_norm)
+    if m_unit and 1 <= int(m_unit.group(1)) <= 3650:
+        return _format_duration_unit(m_unit.group(1), m_unit.group(2))
+
+    return None
+
+
 def _format_candidate_block(
     candidates: list[CategoryMatchCandidate],
     all_active: list[CategoryPolicyRecord],
@@ -201,7 +256,22 @@ class IntakeAgent:
         allowed_exts = {"flac", "mp3", "mp4", "mpeg", "mpga", "m4a", "ogg", "opus", "wav", "webm"}
         raw_name = (draft_input.audio_filename or "").strip()
         ext = raw_name.rsplit(".", 1)[-1].lower() if "." in raw_name else ""
-        filename = raw_name if ext in allowed_exts else "complaint.webm"
+        if ext == "aac":
+            filename = f"{raw_name.rsplit('.', 1)[0]}.m4a"
+        elif ext in allowed_exts:
+            filename = raw_name
+        else:
+            mime = (draft_input.audio_mime_type or "").lower()
+            if "ogg" in mime or "opus" in mime:
+                filename = "complaint.ogg"
+            elif "mp4" in mime or "m4a" in mime or "aac" in mime:
+                filename = "complaint.m4a"
+            elif "mpeg" in mime or "mp3" in mime:
+                filename = "complaint.mp3"
+            elif "wav" in mime:
+                filename = "complaint.wav"
+            else:
+                filename = "complaint.webm"
         import io
 
         audio_file = io.BytesIO(draft_input.audio_bytes)
@@ -209,6 +279,7 @@ class IntakeAgent:
 
         last_err: Exception | None = None
         for attempt in range(self.settings.llm_max_retries + 1):
+            llm_started_at = time.monotonic()
             try:
                 audio_file.seek(0)
                 kwargs: dict[str, Any] = {
@@ -366,11 +437,18 @@ class IntakeAgent:
         semantic_degraded = False
         top_k_cands = 8 if len(active_cats) > 50 else 5
         if self.category_classifier is not None:
+            semantic_started_at = time.monotonic()
             semantic_candidates, semantic_degraded = self.category_classifier.retrieve_candidates(
                 combined_text,
                 active_cats,
                 departments=departments,
                 top_k=top_k_cands,
+            )
+            logger.info(
+                "intake_phase phase=category_retrieval duration_ms=%.1f candidates=%s degraded=%s",
+                (time.monotonic() - semantic_started_at) * 1000,
+                len(semantic_candidates),
+                semantic_degraded,
             )
 
         # Step 2: Authoritative Conversation Slot State Machine
@@ -419,10 +497,11 @@ class IntakeAgent:
             "2. GEOGRAPHY: Valid jurisdiction talukas are: " + ", ".join(valid_talukas) + ". "
             "Set `broad_location_taluka` to the canonical English name from that list even if written in Devanagari or inside a phrase (e.g. 'aamba nager bk nanded' -> 'Nanded'). "
             "Set `is_specific_locality=true` for ANY neighborhood, nagar, colony, ward, road, market, chowk, vihar, bk/kh village, or landmark name (even with typos like 'aamba nager bk', 'sangvi bk'). "
-            "Set `is_specific_locality=false` and `broad_location_locality=null` whenever they gave ONLY the city/taluka name ('Nanded', 'nanded me he') OR a generic/possessive phrase with NO proper place name ('meree gali', 'mere area me', 'hamari gali', 'amchya bhagat', 'my street', 'my lane', 'here'). NEVER copy 'Meree Gali' or 'My Street' into `broad_location_locality` or `citizen_provided_location`.\n"
-            "3. DURATION & FACTS: Never hallucinate missing details. Set `is_concrete_duration=true` only for specific timeframes (e.g. '5 days', '2 weeks', 'since yesterday', 'kal se'); set `is_concrete_duration=false` and `duration_text=null` for vague phrases ('many days', 'bahut din').\n"
+            "Set `is_specific_locality=false` and `broad_location_locality=null` whenever they gave ONLY the city/taluka name ('Nanded', 'nanded me he') OR a generic/possessive phrase with NO proper place name — INCLUDING misspelled generic words for area/street/locality/neighborhood (e.g. 'hamare ara me', 'hamre aria me', 'meree gali', 'mere area me', 'hamari gali', 'mere ilake me', 'amchya bhagat', 'my street', 'my lane', 'here'). Always judge by meaning whether a word is a REAL named place vs a typo for 'area'/'gali'/'road'; NEVER copy 'Ara', 'Aria', 'Meree Gali', or 'My Street' into `broad_location_locality` or `citizen_provided_location`.\n"
+            "3. DURATION & FACTS: Never hallucinate missing details. Set `is_concrete_duration=true` only for specific timeframes (e.g. '5 days', '2 weeks', 'since yesterday', 'kal se', '5 divsaaa padun', '4 divas'); if the citizen was just asked how long the issue has lasted and replies with a bare number (e.g. '4', '5', '४'), set `is_concrete_duration=true` and `duration_text` like '4 days'. Set `is_concrete_duration=false` and `duration_text=null` for vague phrases ('many days', 'bahut din').\n"
             "4. NATURAL CONVERSATION & CONTEXT:\n"
             "   - Obey <slot_checklist>: NEVER re-ask for information already confirmed (category, taluka, locality, duration, photo).\n"
+            "   - ALWAYS compute the NEXT missing slot AFTER extracting facts from the latest message. NEVER ask for a field the citizen just provided in their latest message (e.g., if they just gave a street/nagar/road name like 'durga nager main road', do NOT ask for the exact street/landmark again—move directly to duration).\n"
             "   - Keep every reply concise (1-2 short sentences), natural, and focused on ONE missing detail at a time (`next_question_focus`).\n"
             "   - Never list all 16 taluka names in your reply. Never apologize repeatedly.\n"
             "   - While `missing_required_now` is non-empty, never say the complaint is already recorded/submitted or say 'thank you'/'dhanyavaad'.\n"
@@ -458,6 +537,7 @@ class IntakeAgent:
 
         last_err: Exception | None = None
         for attempt in range(self.settings.llm_max_retries + 1):
+            llm_started_at = time.monotonic()
             try:
                 base_meta = sanitize_trace_metadata(
                     {
@@ -481,6 +561,11 @@ class IntakeAgent:
                         "metadata": base_meta,
                         "run_name": "intake_semantic_extraction",
                     },
+                )
+                logger.info(
+                    "intake_phase phase=groq_extraction attempt=%s duration_ms=%.1f",
+                    attempt + 1,
+                    (time.monotonic() - llm_started_at) * 1000,
                 )
                 parsed = (
                     raw_result
@@ -752,6 +837,7 @@ class IntakeAgent:
                                 temperature=0.0,
                                 timeout=self.settings.llm_timeout_seconds,
                             ).with_structured_output(_GroqLocalityCheck)
+                            locality_started_at = time.monotonic()
                             loc_res = loc_llm.invoke(
                                 [
                                     SystemMessage(
@@ -763,6 +849,10 @@ class IntakeAgent:
                                     ),
                                     HumanMessage(content=safe_latest),
                                 ]
+                            )
+                            logger.info(
+                                "intake_phase phase=groq_locality_validation duration_ms=%.1f",
+                                (time.monotonic() - locality_started_at) * 1000,
                             )
                             loc_parsed = (
                                 loc_res
@@ -816,10 +906,18 @@ class IntakeAgent:
                     else:
                         preserved_cit_loc = slot_state.confirmed_citizen_location or llm_cit_loc or preserved_taluka
 
+                already_asked_duration = "duration_text" in slot_state.missing_required_now
                 raw_duration = (parsed.duration_text or "").strip() or None
                 if parsed.is_concrete_duration is False or is_vague_duration(raw_duration):
                     validation_errors.append(f"vague_duration_rejected:{raw_duration}")
                     raw_duration = None
+                normalized_duration = _normalize_contextual_duration(
+                    raw_text,
+                    raw_duration,
+                    already_asked_duration=already_asked_duration,
+                )
+                duration_rescued = bool(normalized_duration and not raw_duration)
+                raw_duration = normalized_duration
                 preserved_district = (parsed.broad_location_district or "").strip() or slot_state.confirmed_district
                 preserved_duration = raw_duration or slot_state.confirmed_duration
                 preserved_households = (parsed.affected_households or "").strip() or slot_state.confirmed_households
@@ -952,6 +1050,9 @@ class IntakeAgent:
                     )
                     for err in validation_errors
                 )
+                newly_filled_slots = set(slot_state.missing_required_now) - set(missing_fields)
+                prev_focus = slot_state.missing_required_now[0] if slot_state.missing_required_now else None
+                advanced_past_prev_focus = bool(prev_focus and prev_focus in newly_filled_slots)
                 asks_question = ("?" in llm_reply) or ("？" in llm_reply)
                 if ready:
                     reply = confirm_prompt
@@ -967,6 +1068,8 @@ class IntakeAgent:
                 elif (
                     llm_reply
                     and not locality_rescued
+                    and not duration_rescued
+                    and not advanced_past_prev_focus
                     and not has_critical_rejection
                     and not same_as_prev
                     and (not missing_fields or asks_question)
@@ -1083,7 +1186,12 @@ class IntakeAgent:
                 )
             except Exception as exc:
                 last_err = exc
-                logger.warning("Groq semantic intake attempt %s failed: %s", attempt + 1, exc)
+                logger.warning(
+                    "Groq semantic intake attempt %s failed after %.1fms: %s",
+                    attempt + 1,
+                    (time.monotonic() - llm_started_at) * 1000,
+                    exc,
+                )
                 time.sleep(0.4 * (attempt + 1))
 
         logger.error("Groq intake exhausted retries (%s); activating offline fallback.", last_err)
@@ -1127,7 +1235,15 @@ class IntakeAgent:
             latency_ms,
         )
         trace_id = getattr(handler, "last_trace_id", None) if handler else None
-        self.langfuse.flush()
+        # Flush Langfuse asynchronously so network latency never blocks the citizen's chat response
+        if self.langfuse.enabled:
+            import threading
+
+            threading.Thread(target=self.langfuse.flush, daemon=True, name="langfuse-flush").start()
+        logger.info(
+            "intake_phase phase=langfuse_flush mode=async total_duration_ms=%.1f",
+            latency_ms,
+        )
         return IntakeDraftOutput(
             extraction=ext,
             model_used=self.settings.groq_llm_model,

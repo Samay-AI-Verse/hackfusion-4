@@ -365,6 +365,19 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const profileRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!profileMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (profileRef.current && !profileRef.current.contains(e.target as Node)) {
+        setProfileMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    return () => document.removeEventListener("mousedown", onPointerDown);
+  }, [profileMenuOpen]);
   const [detailsOpen, setDetailsOpen] = useState(true);
   const [mobileDetailsOpen, setMobileDetailsOpen] = useState(false);
   const [detailsExpanded, setDetailsExpanded] = useState(false);
@@ -524,14 +537,29 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream, { mimeType: "audio/webm" });
+      const candidates = [
+        "audio/webm;codecs=opus",
+        "audio/webm",
+        "audio/mp4",
+        "audio/ogg;codecs=opus",
+      ];
+      const mimeType =
+        typeof MediaRecorder !== "undefined" && typeof MediaRecorder.isTypeSupported === "function"
+          ? candidates.find((t) => MediaRecorder.isTypeSupported(t))
+          : undefined;
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
       chunksRef.current = [];
       recorder.ondataavailable = (e) => {
         if (e.data.size > 0) chunksRef.current.push(e.data);
       };
       recorder.onstop = () => {
-        const blob = new Blob(chunksRef.current, { type: "audio/webm" });
+        const blobType = recorder.mimeType || mimeType || "audio/webm";
+        const blob = new Blob(chunksRef.current, { type: blobType });
         stream.getTracks().forEach((t) => t.stop());
+        if (blob.size === 0) {
+          setMicError("No audio captured. Please try speaking again.");
+          return;
+        }
         setAudioBlob(blob);
       };
       recorderRef.current = recorder;
@@ -597,7 +625,17 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
       if (textToSend) fd.append("text", textToSend);
       fd.append("language_mode", "auto");
       if (draft?.draft_id) fd.append("draft_id", draft.draft_id);
-      if (audioBlob) fd.append("audio_file", audioBlob, "complaint.webm");
+      if (audioBlob) {
+        const t = (audioBlob.type || "").toLowerCase();
+        const ext = t.includes("mp4") || t.includes("m4a") || t.includes("aac")
+          ? "m4a"
+          : t.includes("ogg") || t.includes("opus")
+          ? "ogg"
+          : t.includes("wav")
+          ? "wav"
+          : "webm";
+        fd.append("audio_file", audioBlob, `complaint.${ext}`);
+      }
       if (pendingPhoto) fd.append("image_file", pendingPhoto, pendingPhoto.name);
 
       const res = await api.createIntakeDraft(fd);
@@ -1479,8 +1517,10 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
         >
           {!collapsed && (
             <div className="flex items-center gap-2 min-w-0">
-              <Sparkles className="h-5 w-5 shrink-0 text-white" />
-              <span className="truncate text-[16px] font-bold tracking-[0.06em] text-white uppercase">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#cf6d39] text-white">
+                <ShieldCheck className="h-4 w-4" />
+              </span>
+              <span className="truncate text-[15px] font-bold tracking-[0.06em] text-white uppercase">
                 SETU
               </span>
             </div>
@@ -1554,83 +1594,119 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
           })}
         </nav>
 
-        {/* Bottom Profile + Language + Rounded Sign Out */}
-        <div className="mt-auto space-y-2.5 border-t border-white/[0.06] px-2.5 py-3.5">
-          {!collapsed && (
-            <div className="flex items-center gap-2.5 px-1.5">
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#3f3a34] text-[11px] font-bold text-[#f3efe8]">
-                {getInitials(user.full_name)}
-              </span>
-              <span className="truncate text-xs font-medium text-[#e8e3da]">{firstName}</span>
-            </div>
-          )}
+        {/* Bottom User Profile Trigger + Clean Drop-Up Popover (Matches Admin Panel) */}
+        <div
+          ref={profileRef}
+          className={`relative mt-auto border-t border-white/[0.07] py-3 ${
+            collapsed ? "flex justify-center px-2" : "px-2.5"
+          }`}
+        >
+          {profileMenuOpen && (
+            <div
+              className={`absolute bottom-full z-50 mb-2 w-[240px] rounded-2xl border border-white/10 bg-[#1a1916] p-3.5 text-[#e8e3da] shadow-2xl ${
+                collapsed ? "left-2" : "left-2.5 right-2.5 w-auto"
+              }`}
+            >
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#cf6d39] text-xs font-bold text-white">
+                  {getInitials(user.full_name)}
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-bold text-white">{user.full_name}</p>
+                  <p className="truncate text-[10px] uppercase tracking-wider text-[#f2aa82]">
+                    {user.role}
+                  </p>
+                </div>
+              </div>
 
-          {user.role !== "ADMIN" && (
-            <>
-              {!collapsed && googleLinkNotice && (
-                <p role="status" className="px-1 text-[10px] leading-relaxed text-emerald-200">
-                  {googleLinkNotice}
-                </p>
+              <div className="mt-3 rounded-lg bg-white/[0.06] px-2.5 py-2 text-[11px] text-[#c7c0b6]">
+                <p className="truncate">{user.email}</p>
+              </div>
+
+              {user.role !== "ADMIN" && (
+                <div className="mt-2">
+                  {googleLinkNotice && (
+                    <p role="status" className="mb-1.5 text-[10px] leading-relaxed text-emerald-300">
+                      {googleLinkNotice}
+                    </p>
+                  )}
+                  {googleLinkStatusQ.isError && (
+                    <p role="alert" className="mb-1.5 text-[10px] leading-relaxed text-rose-300">
+                      Could not check Google status.
+                    </p>
+                  )}
+                  {googleLinkStatusQ.data?.linked ? (
+                    <div className="flex items-center gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-2 text-[11px] font-medium text-emerald-200">
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">Google linked</span>
+                    </div>
+                  ) : (
+                    <button
+                      suppressHydrationWarning
+                      type="button"
+                      disabled={
+                        googleLinkStatusQ.isLoading ||
+                        googleLinkStatusQ.isError ||
+                        googleLinkMut.isPending
+                      }
+                      onClick={() => googleLinkMut.mutate()}
+                      className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/[0.04] py-2 text-[11px] font-semibold text-[#e8e3da] transition hover:border-[#cf6d39]/60 hover:bg-white/[0.08] disabled:opacity-60"
+                    >
+                      <Link2 className="h-3.5 w-3.5 shrink-0" />
+                      <span>{googleLinkMut.isPending ? "Starting Google..." : "Link Google account"}</span>
+                    </button>
+                  )}
+                  {googleLinkMut.isError && (
+                    <p role="alert" className="mt-1 text-[10px] text-rose-300">
+                      {googleLinkMut.error.message}
+                    </p>
+                  )}
+                </div>
               )}
-              {!collapsed && googleLinkStatusQ.isError && (
-                <p role="alert" className="px-1 text-[10px] leading-relaxed text-rose-300">
-                  Could not load Google account status: {googleLinkStatusQ.error.message}
-                </p>
-              )}
+
               <button
                 suppressHydrationWarning
                 type="button"
-                title={
-                  collapsed
-                    ? googleLinkStatusQ.data?.linked
-                      ? "Google account linked"
-                      : "Link Google account"
-                    : undefined
-                }
-                disabled={
-                  googleLinkStatusQ.isLoading ||
-                  googleLinkStatusQ.isError ||
-                  googleLinkStatusQ.data?.linked ||
-                  googleLinkMut.isPending
-                }
-                onClick={() => googleLinkMut.mutate()}
-                className={`flex w-full items-center justify-center gap-2 rounded-full border border-white/[0.12] bg-[#201e1b] py-2 text-xs font-semibold text-[#d6d1c8] transition-all hover:border-[#cf6d39]/50 hover:bg-[#3a332d] hover:text-[#e89f74] disabled:cursor-default disabled:opacity-70 ${
-                  collapsed ? "px-0" : "px-4"
-                }`}
+                onClick={() => {
+                  setProfileMenuOpen(false);
+                  logout();
+                  router.push("/login");
+                }}
+                className="mt-2.5 flex w-full items-center justify-center gap-2 rounded-xl bg-white/[0.08] py-2 text-xs font-semibold text-white transition hover:bg-[#cf6d39]"
               >
-                <Link2 className="h-3.5 w-3.5 shrink-0" />
-                {!collapsed && (
-                  <span>
-                    {googleLinkStatusQ.data?.linked
-                      ? `Google linked${googleLinkStatusQ.data.email ? ` · ${googleLinkStatusQ.data.email}` : ""}`
-                      : googleLinkMut.isPending
-                        ? "Starting Google..."
-                        : "Link Google account"}
-                  </span>
-                )}
+                <LogOut className="h-3.5 w-3.5" />
+                Sign out
               </button>
-              {!collapsed && googleLinkMut.isError && (
-                <p role="alert" className="px-1 text-[10px] leading-relaxed text-rose-300">
-                  {googleLinkMut.error.message}
-                </p>
-              )}
-            </>
+            </div>
           )}
 
           <button
             suppressHydrationWarning
             type="button"
-            onClick={() => {
-              logout();
-              router.push("/login");
-            }}
-            title={collapsed ? "Sign out" : undefined}
-            className={`flex w-full items-center justify-center gap-2 rounded-full border border-white/[0.12] bg-[#201e1b] py-2 text-xs font-semibold text-[#d6d1c8] transition-all hover:border-[#cf6d39]/50 hover:bg-[#3a332d] hover:text-[#e89f74] active:scale-[0.98] ${
-              collapsed ? "px-0" : "px-4"
+            title={user.full_name}
+            onClick={() => setProfileMenuOpen((p) => !p)}
+            className={`flex items-center rounded-xl transition hover:bg-white/[0.06] ${
+              collapsed ? "h-10 w-10 justify-center" : "w-full gap-2.5 px-2 py-2 text-left"
             }`}
           >
-            <LogOut className="h-3.5 w-3.5 shrink-0" />
-            {!collapsed && <span>Sign out</span>}
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#3a3530] text-[11px] font-bold text-[#f3efe8]">
+              {getInitials(user.full_name)}
+            </span>
+            {!collapsed && (
+              <>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-xs font-semibold text-[#e8e3da]">
+                    {firstName}
+                  </span>
+                  <span className="block truncate text-[10px] text-[#8e887f]">Citizen</span>
+                </span>
+                <ArrowUp
+                  className={`h-3.5 w-3.5 shrink-0 text-[#8e887f] transition-transform ${
+                    profileMenuOpen ? "rotate-180" : ""
+                  }`}
+                />
+              </>
+            )}
           </button>
         </div>
       </div>
@@ -1999,43 +2075,98 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
                       </button>
                     </div>
 
-                    <div className="flex flex-col items-center gap-6 sm:flex-row">
-                      <ComplaintDonut
-                        total={stats.total}
-                        active={stats.active}
-                        review={stats.review}
-                        resolved={stats.resolved}
-                      />
-
-                      <div className="grid w-full flex-1 grid-cols-1 gap-2.5 sm:grid-cols-3">
-                        <div className="rounded-[12px] border border-[#e8e1d5] bg-white px-3.5 py-3">
-                          <span className="flex items-center gap-1.5 text-[11px] font-medium text-[#78716c]">
-                            <span className="h-2.5 w-2.5 rounded-full bg-[#cf6d39]" />
-                            In Progress
+                    <div className="space-y-4">
+                      {/* Simple plain-language status summary (no confusing 0% donut chart) */}
+                      <div className="grid w-full grid-cols-1 gap-2.5 sm:grid-cols-3">
+                        <button
+                          suppressHydrationWarning
+                          type="button"
+                          onClick={() => {
+                            setStatusFilter("In Progress");
+                            setView("records");
+                          }}
+                          className="rounded-xl border border-[#e8e1d5] bg-white px-4 py-3.5 text-left transition hover:border-[#cf6d39]/60"
+                        >
+                          <span className="flex items-center gap-2 text-xs font-medium text-[#57534e]">
+                            <span className="h-2 w-2 rounded-full bg-[#cf6d39]" />
+                            Being Worked On
                           </span>
                           <p className="mt-1.5 font-mono text-2xl font-bold text-[#161614]">
                             {stats.active}
                           </p>
-                        </div>
-                        <div className="rounded-[12px] border border-[#e8e1d5] bg-white px-3.5 py-3">
-                          <span className="flex items-center gap-1.5 text-[11px] font-medium text-[#78716c]">
-                            <span className="h-2.5 w-2.5 rounded-full bg-[#44403c]" />
-                            Pending Review
+                          <p className="mt-0.5 text-[11px] text-[#78716c]">Assigned to a department</p>
+                        </button>
+
+                        <button
+                          suppressHydrationWarning
+                          type="button"
+                          onClick={() => {
+                            setStatusFilter("Pending Human Review");
+                            setView("records");
+                          }}
+                          className="rounded-xl border border-[#e8e1d5] bg-white px-4 py-3.5 text-left transition hover:border-[#44403c]/50"
+                        >
+                          <span className="flex items-center gap-2 text-xs font-medium text-[#57534e]">
+                            <span className="h-2 w-2 rounded-full bg-[#44403c]" />
+                            Waiting for Review
                           </span>
                           <p className="mt-1.5 font-mono text-2xl font-bold text-[#161614]">
                             {stats.review}
                           </p>
-                        </div>
-                        <div className="rounded-[12px] border border-[#e8e1d5] bg-white px-3.5 py-3">
-                          <span className="flex items-center gap-1.5 text-[11px] font-medium text-[#78716c]">
-                            <span className="h-2.5 w-2.5 rounded-full bg-[#16a34a]" />
-                            Resolved
+                          <p className="mt-0.5 text-[11px] text-[#78716c]">Officer check in queue</p>
+                        </button>
+
+                        <button
+                          suppressHydrationWarning
+                          type="button"
+                          onClick={() => {
+                            setStatusFilter("Resolved");
+                            setView("records");
+                          }}
+                          className="rounded-xl border border-[#e8e1d5] bg-white px-4 py-3.5 text-left transition hover:border-emerald-600/50"
+                        >
+                          <span className="flex items-center gap-2 text-xs font-medium text-[#57534e]">
+                            <span className="h-2 w-2 rounded-full bg-emerald-600" />
+                            Completed
                           </span>
                           <p className="mt-1.5 font-mono text-2xl font-bold text-[#161614]">
                             {stats.resolved}
                           </p>
-                        </div>
+                          <p className="mt-0.5 text-[11px] text-[#78716c]">Resolved complaints</p>
+                        </button>
                       </div>
+
+                      {stats.total > 0 && (
+                        <div>
+                          <div className="flex h-2 w-full overflow-hidden rounded-full bg-[#ece5d8]">
+                            {stats.active > 0 && (
+                              <div
+                                className="h-full bg-[#cf6d39] transition-all duration-500"
+                                style={{ width: `${(stats.active / stats.total) * 100}%` }}
+                              />
+                            )}
+                            {stats.review > 0 && (
+                              <div
+                                className="h-full bg-[#57534e] transition-all duration-500"
+                                style={{ width: `${(stats.review / stats.total) * 100}%` }}
+                              />
+                            )}
+                            {stats.resolved > 0 && (
+                              <div
+                                className="h-full bg-emerald-600 transition-all duration-500"
+                                style={{ width: `${(stats.resolved / stats.total) * 100}%` }}
+                              />
+                            )}
+                          </div>
+                          <p className="mt-2 text-xs text-[#57534e]">
+                            You have filed <strong className="font-mono text-[#161614]">{stats.total}</strong>{" "}
+                            {stats.total === 1 ? "complaint" : "complaints"}
+                            {stats.resolved > 0
+                              ? ` — ${stats.resolved} resolved so far.`
+                              : " — updates will appear here as officers respond."}
+                          </p>
+                        </div>
+                      )}
                     </div>
 
                     <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#e8e1d5] pt-3 text-xs text-[#57534e]">
@@ -2043,12 +2174,17 @@ export function CitizenWorkspace({ initialGrievanceId }: { initialGrievanceId?: 
                         Total filed:{" "}
                         <strong className="font-mono text-[#161614]">{stats.total}</strong>
                       </span>
-                      <span>
-                        Resolution rate:{" "}
-                        <strong className="font-mono text-[#16a34a]">
-                          {stats.total > 0 ? Math.round((stats.resolved / stats.total) * 100) : 0}%
-                        </strong>
-                      </span>
+                      <button
+                        suppressHydrationWarning
+                        type="button"
+                        onClick={() => {
+                          setStatusFilter("ALL");
+                          setView("records");
+                        }}
+                        className="font-semibold text-[#b95c2b] hover:underline"
+                      >
+                        Track status details →
+                      </button>
                     </div>
                   </div>
 

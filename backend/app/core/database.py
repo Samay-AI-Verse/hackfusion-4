@@ -19,8 +19,21 @@ from app.core.config import get_settings
 
 def build_sync_engine(database_url: str | None = None):
     url = database_url or get_settings().sync_database_url
-    connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
-    return create_engine(url, future=True, pool_pre_ping=True, connect_args=connect_args)
+    if url.startswith("sqlite"):
+        return create_engine(
+            url,
+            future=True,
+            pool_pre_ping=True,
+            connect_args={"check_same_thread": False},
+        )
+    return create_engine(
+        url,
+        future=True,
+        pool_pre_ping=True,
+        pool_size=10,
+        max_overflow=20,
+        pool_recycle=300,
+    )
 
 
 _engine = None

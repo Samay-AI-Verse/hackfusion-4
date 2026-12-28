@@ -3,7 +3,10 @@ import type {
   AttachmentItem,
   AuditLogItem,
   CategoryPolicyRecord,
+  DepartmentManagementDetail,
+  DepartmentManagementSummary,
   DepartmentRecord,
+  DepartmentStaffItem,
   GrievanceDetailResponse,
   GrievanceSummaryItem,
   GoogleAuthStartResponse,
@@ -22,11 +25,74 @@ import type {
   UserProfile,
 } from "@/types/api";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1";
+function normalizeApiBase(raw: string | undefined): string {
+  const cleaned = (raw || "").trim().replace(/\/+$/, "");
+  if (!cleaned) return "";
+  if (/\/api\/v1$/i.test(cleaned)) return cleaned;
+  return `${cleaned}/api/v1`;
+}
+
+const configuredApiBase = normalizeApiBase(process.env.NEXT_PUBLIC_API_URL);
+const isLocalApiBase = /^https?:\/\/(?:localhost|127\.0\.0\.1):8000\/api\/v1$/i.test(
+  configuredApiBase
+);
+const API_BASE =
+  process.env.NODE_ENV === "development" && (!configuredApiBase || isLocalApiBase)
+    ? "/api/v1"
+    : configuredApiBase || "http://localhost:8000/api/v1";
+
+async function fetchBackend(url: string, init: RequestInit, timeoutMs = 25_000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const externalSignal = init.signal;
+  const onAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) controller.abort();
+    else externalSignal.addEventListener("abort", onAbort, { once: true });
+  }
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw new Error(
+        "Request timed out. The server may be waking up or busy — please try again."
+      );
+    }
+    if (error instanceof TypeError) {
+      throw new Error(
+        `Could not reach the backend at ${url}. Check that the backend is running, the frontend API URL is correct, and CORS allows this frontend.`
+      );
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    if (externalSignal) externalSignal.removeEventListener("abort", onAbort);
+  }
+}
 
 export function getStoredToken(): string | null {
   if (typeof window === "undefined") return null;
   return window.sessionStorage.getItem("samadhan_token");
+}
+
+export function getStoredUser(): UserProfile | null {
+  if (typeof window === "undefined") return null;
+  const raw = window.sessionStorage.getItem("samadhan_user");
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as UserProfile;
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredUser(user: UserProfile | null): void {
+  if (typeof window === "undefined") return;
+  if (user) {
+    window.sessionStorage.setItem("samadhan_user", JSON.stringify(user));
+  } else {
+    window.sessionStorage.removeItem("samadhan_user");
+  }
 }
 
 export function setStoredToken(token: string | null): void {
@@ -59,7 +125,7 @@ async function refreshStoredSession(): Promise<TokenResponse> {
   if (!refreshToken) throw new Error("Your session has expired. Please sign in again.");
 
   if (!refreshInFlight) {
-    refreshInFlight = fetch(`${API_BASE}/auth/refresh`, {
+    refreshInFlight = fetchBackend(`${API_BASE}/auth/refresh`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ refresh_token: refreshToken }),
@@ -69,6 +135,7 @@ async function refreshStoredSession(): Promise<TokenResponse> {
         if (!res.ok) {
           setStoredToken(null);
           setStoredRefreshToken(null);
+          setStoredUser(null);
           const errorBody = await res.json().catch(() => ({ detail: res.statusText }));
           const detail = errorBody?.detail;
           throw new Error(typeof detail === "string" ? detail : "Your session has expired. Please sign in again.");
@@ -91,15 +158,22 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (token) {
     headers.set("Authorization", `Bearer ${token}`);
   }
-  if (!(init.body instanceof FormData) && !headers.has("Content-Type")) {
+  const isMultipart = init.body instanceof FormData;
+  if (!isMultipart && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
+  const timeoutMs =
+    isMultipart || path.startsWith("/grievances/intake-draft") ? 90_000 : 25_000;
 
-  let res = await fetch(`${API_BASE}${path}`, {
-    ...init,
-    headers,
-    cache: "no-store",
-  });
+  let res = await fetchBackend(
+    `${API_BASE}${path}`,
+    {
+      ...init,
+      headers,
+      cache: "no-store",
+    },
+    timeoutMs
+  );
 
   if (
     res.status === 401 &&
@@ -109,11 +183,15 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   ) {
     const refreshed = await refreshStoredSession();
     headers.set("Authorization", `Bearer ${refreshed.access_token}`);
-    res = await fetch(`${API_BASE}${path}`, {
-      ...init,
-      headers,
-      cache: "no-store",
-    });
+    res = await fetchBackend(
+      `${API_BASE}${path}`,
+      {
+        ...init,
+        headers,
+        cache: "no-store",
+      },
+      timeoutMs
+    );
   }
 
   if (!res.ok) {
@@ -226,8 +304,27 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ decision }),
     }),
-  pendingOfficerRequests: () => apiFetch<OfficialAccountItem[]>("/auth/officer-requests"),
-  departmentOfficers: () => apiFetch<OfficerRosterItem[]>("/auth/officers"),
+  pendingOfficerRequests: (departmentId?: string) =>
+    apiFetch<OfficialAccountItem[]>(
+      departmentId ? `/auth/officer-requests?department_id=${encodeURIComponent(departmentId)}` : "/auth/officer-requests"
+    ),
+  departmentOfficers: (departmentId?: string) =>
+    apiFetch<OfficerRosterItem[]>(
+      departmentId ? `/auth/officers?department_id=${encodeURIComponent(departmentId)}` : "/auth/officers"
+    ),
+  createOfficer: (payload: {
+    full_name: string;
+    email: string;
+    password: string;
+    phone_number: string;
+    department_id?: string;
+    designation?: string;
+    employee_id?: string;
+  }) =>
+    apiFetch<OfficerRosterItem>("/auth/officers", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   decideOfficerRequest: (id: string, decision: "APPROVE" | "REJECT") =>
     apiFetch<OfficialAccountItem>(`/auth/officer-requests/${id}`, {
       method: "PATCH",
@@ -298,6 +395,15 @@ export const api = {
   listGrievances: (params?: URLSearchParams) =>
     apiFetch<GrievanceSummaryItem[]>(`/grievances${params ? `?${params.toString()}` : ""}`),
   getGrievance: (id: string) => apiFetch<GrievanceDetailResponse>(`/grievances/${id}`),
+  generateSummary: (id: string, force = false) =>
+    apiFetch<{
+      grievance_id: string;
+      ai_summary: string;
+      model_used: string;
+      cached: boolean;
+    }>(`/grievances/${id}/generate-summary${force ? "?force=true" : ""}`, {
+      method: "POST",
+    }),
   trackPublic: (trackingCode: string) =>
     apiFetch<PublicTrackResponse>(`/grievances/track/${encodeURIComponent(trackingCode)}`),
   updateStatus: (id: string, body: { new_status: string; resolution_text?: string; notes?: string }) =>
@@ -329,6 +435,52 @@ export const api = {
   listSlaAlerts: () => apiFetch<SLAAlertItem[]>("/sla/alerts"),
   triggerSlaScan: () => apiFetch<{ alerts_created: number }>("/sla/scan", { method: "POST" }),
   listNotifications: () => apiFetch<NotificationItem[]>("/notifications"),
+  listDepartmentsManagement: () =>
+    apiFetch<DepartmentManagementSummary[]>("/departments/management"),
+  getDepartmentManagement: (departmentId: string) =>
+    apiFetch<DepartmentManagementDetail>(`/departments/${encodeURIComponent(departmentId)}/management`),
+  createDepartment: (body: {
+    department_id: string;
+    department_name: string;
+    service_scope: string;
+    jurisdiction_type?: string;
+    jurisdiction_talukas: string[];
+    contact_email_demo: string;
+    contact_channel?: string;
+    notes?: string;
+  }) =>
+    apiFetch<DepartmentRecord>("/departments", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateDepartmentConfig: (
+    departmentId: string,
+    body: {
+      department_name?: string;
+      service_scope?: string;
+      contact_email_demo?: string;
+      contact_channel?: string;
+      jurisdiction_talukas?: string[];
+      notes?: string;
+    }
+  ) =>
+    apiFetch<DepartmentRecord>(`/departments/${encodeURIComponent(departmentId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  updateDepartmentStaff: (
+    departmentId: string,
+    userId: string,
+    body: {
+      account_status?: "APPROVED" | "PENDING" | "REJECTED";
+      role?: "DEPARTMENT" | "OFFICER";
+      designation?: string;
+    }
+  ) =>
+    apiFetch<DepartmentStaffItem>(
+      `/departments/${encodeURIComponent(departmentId)}/staff/${encodeURIComponent(userId)}`,
+      { method: "PATCH", body: JSON.stringify(body) }
+    ),
   markNotificationRead: (id: string) =>
     apiFetch<NotificationItem>(`/notifications/${id}/read`, { method: "PATCH" }),
   getAnalytics: () => apiFetch<AnalyticsOverviewResponse>("/analytics/overview"),

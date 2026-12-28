@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import sys
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -29,6 +31,32 @@ from samadhan_ai.observability.langfuse_setup import LangfuseManager
 from samadhan_ai.rag.category_classifier import SemanticCategoryClassifier
 from samadhan_ai.rag.retriever import LocalMultilingualEncoder
 from tests.fakes import CsvCategoryCatalog, CsvDepartmentDirectory, Fake768Encoder
+
+
+def test_local_multilingual_encoder_batches_and_normalizes(monkeypatch) -> None:
+    class FakeSentenceTransformer:
+        def __init__(self, model_name: str, *, local_files_only: bool) -> None:
+            assert model_name == "test-model"
+            assert local_files_only is True
+            self.batch_sizes: list[int] = []
+
+        def encode(self, texts, **kwargs):
+            self.batch_sizes.append(len(texts))
+            return [[3.0, 4.0, 0.0] for _ in texts]
+
+    model = FakeSentenceTransformer("test-model", local_files_only=True)
+    monkeypatch.setitem(
+        sys.modules,
+        "sentence_transformers",
+        SimpleNamespace(SentenceTransformer=lambda *args, **kwargs: model),
+    )
+    encoder = LocalMultilingualEncoder("test-model", expected_dim=3)
+
+    vectors = encoder.encode_batch(["first", "second"])
+
+    assert model.batch_sizes == [2]
+    assert vectors[0] == pytest.approx([0.6, 0.8, 0.0])
+    assert vectors[1] == pytest.approx([0.6, 0.8, 0.0])
 
 
 def test_incremental_category_embedding_sync_and_inactive_exclusion() -> None:
@@ -529,3 +557,141 @@ def test_ready_reply_blocks_abrupt_thank_you_and_guides_to_review() -> None:
     assert len(out.additional_issue_records) == 1
     assert "alag ticket" in out.assistant_reply_localized.lower()
     assert "photo" in out.assistant_reply_localized.lower()
+
+
+def test_marathi_roman_locality_extraction_does_not_reask_locality() -> None:
+    """When the LLM extracts locality on the same turn, never reuse a stale reply that re-asks for locality."""
+    catalog = CsvCategoryCatalog().list_categories()
+    depts = CsvDepartmentDirectory().list_departments()
+    agent = IntakeAgent(
+        settings=AICoreSettings(groq_api_key="fake-groq-key", langfuse_public_key="", langfuse_secret_key=""),
+        langfuse=LangfuseManager(AICoreSettings()),
+    )
+
+    turn2_payload = _GroqIntakePayload(
+        intent_scope="CLARIFY_GRIEVANCE",
+        response_style="marathi_roman",
+        suggested_category_id="C004",
+        issue_subtype="complete_water_outage",
+        issue_description="Water supply problem in Biloli.",
+        broad_location_taluka="Biloli",
+        broad_location_locality=None,
+        is_specific_locality=False,
+        confidence=0.9,
+        assistant_reply_localized="Nemka parisar, rasta kiwa javalcha landmark sangal ka?",
+    )
+    turn3_payload = _GroqIntakePayload(
+        intent_scope="CLARIFY_GRIEVANCE",
+        response_style="marathi_roman",
+        suggested_category_id="C004",
+        issue_subtype="complete_water_outage",
+        issue_description="Water supply problem at Durga Nagar Main Road, Biloli.",
+        broad_location_taluka="Biloli",
+        broad_location_locality="Durga Nagar Main Road",
+        is_specific_locality=True,
+        citizen_provided_location="Durga Nagar Main Road, Biloli",
+        confidence=0.92,
+        assistant_reply_localized=(
+            "Kripya Biloli madhil exact rasta, colony ki landmark sangal ka? "
+            "Udaharanaarth, Durga Nagar Main Road."
+        ),
+    )
+
+    with patch("langchain_groq.ChatGroq") as mock_groq:
+        mock_groq.return_value.with_structured_output.return_value.invoke.return_value = turn2_payload
+        t2 = agent.extract_draft(
+            IntakeDraftInput(raw_text="biloli chi aahe", turn_number=2),
+            categories=catalog,
+            departments=depts,
+        ).extraction
+        assert "broad_location_locality" in t2.missing_fields
+
+        mock_groq.return_value.with_structured_output.return_value.invoke.return_value = turn3_payload
+        t3 = agent.extract_draft(
+            IntakeDraftInput(
+                raw_text="durga nager main road",
+                turn_number=3,
+                previous_extraction=t2,
+            ),
+            categories=catalog,
+            departments=depts,
+        ).extraction
+
+    assert t3.broad_location_locality == "Durga Nagar Main Road"
+    assert t3.missing_fields == ["duration_text"]
+    assert "divsanpasun" in t3.assistant_reply_localized.lower()
+    assert "exact rasta" not in t3.assistant_reply_localized.lower()
+
+
+@pytest.mark.parametrize(
+    ("citizen_reply", "expected_duration"),
+    [
+        ("4", "4 days"),
+        ("४", "4 days"),
+        ("5 divsaaa padun", "5 days"),
+    ],
+)
+def test_marathi_roman_duration_rescue_avoids_duplicate_question(
+    citizen_reply: str,
+    expected_duration: str,
+) -> None:
+    """Bare numbers and colloquial Marathi durations must resolve duration_text and advance to review."""
+    catalog = CsvCategoryCatalog().list_categories()
+    depts = CsvDepartmentDirectory().list_departments()
+    agent = IntakeAgent(
+        settings=AICoreSettings(groq_api_key="fake-groq-key", langfuse_public_key="", langfuse_secret_key=""),
+        langfuse=LangfuseManager(AICoreSettings()),
+    )
+
+    prev_payload = _GroqIntakePayload(
+        intent_scope="CLARIFY_GRIEVANCE",
+        response_style="marathi_roman",
+        suggested_category_id="C004",
+        issue_subtype="complete_water_outage",
+        issue_description="Water supply problem at Durga Nagar Main Road, Biloli.",
+        broad_location_taluka="Biloli",
+        broad_location_locality="Durga Nagar Main Road",
+        is_specific_locality=True,
+        citizen_provided_location="Durga Nagar Main Road, Biloli",
+        confidence=0.92,
+        assistant_reply_localized="Hi samasya kiti divsanpasun chalu ahe?",
+    )
+    dropped_duration_payload = prev_payload.model_copy(
+        update={
+            "duration_text": None,
+            "is_concrete_duration": False,
+            "assistant_reply_localized": "Hi samasya kiti divsanpasun chalu ahe?",
+        }
+    )
+
+    with patch("langchain_groq.ChatGroq") as mock_groq:
+        mock_groq.return_value.with_structured_output.return_value.invoke.return_value = prev_payload
+        t_prev = agent.extract_draft(
+            IntakeDraftInput(raw_text="yes new bus stand biloli", turn_number=4),
+            categories=catalog,
+            departments=depts,
+        ).extraction
+        assert t_prev.missing_fields == ["duration_text"]
+
+        mock_groq.return_value.with_structured_output.return_value.invoke.return_value = dropped_duration_payload
+        t_next = agent.extract_draft(
+            IntakeDraftInput(
+                raw_text=citizen_reply,
+                conversation_history=[
+                    ChatTurn(role="citizen", text="mazya area madhe na wahter chii khup probelm aahe"),
+                    ChatTurn(role="citizen", text="biloli chi aahe"),
+                    ChatTurn(role="citizen", text="durga nager main road"),
+                    ChatTurn(role="citizen", text="yes new bus stand biloli"),
+                ],
+                turn_number=5,
+                previous_extraction=t_prev,
+            ),
+            categories=catalog,
+            departments=depts,
+        ).extraction
+
+    assert t_next.duration_text == expected_duration
+    assert t_next.missing_fields == []
+    assert t_next.ready_to_submit is True
+    assert t_next.draft_stage == "READY_FOR_REVIEW"
+    assert "grievance review" in t_next.assistant_reply_localized.lower()

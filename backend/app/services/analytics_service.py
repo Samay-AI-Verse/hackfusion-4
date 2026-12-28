@@ -25,46 +25,79 @@ from database.schema import (
 OPEN_STATUSES = {"Submitted", "In Progress", "Pending Human Review", "Reopened"}
 
 
-def get_analytics_overview(session: Session) -> AnalyticsOverviewResponse:
-    total = session.scalar(select(func.count()).select_from(Grievance)) or 0
-    live = session.scalar(select(func.count()).select_from(Grievance).where(Grievance.data_origin == "LIVE_DEMO")) or 0
-    open_cnt = session.scalar(select(func.count()).select_from(Grievance).where(Grievance.status.in_(OPEN_STATUSES))) or 0
-    pending_hitl = session.scalar(select(func.count()).select_from(HumanApproval).where(HumanApproval.status == "PENDING")) or 0
-    sensitive_cnt = session.scalar(select(func.count()).select_from(Grievance).where(Grievance.sensitive.is_(True))) or 0
-    sla_active = session.scalar(select(func.count()).select_from(SLAAlert).where(SLAAlert.acknowledged_by.is_(None))) or 0
-    ai_routed = session.scalar(select(func.count()).select_from(Grievance).where(Grievance.ai_auto_closed.is_(True))) or 0
-
-    depts = session.scalars(select(Department).order_by(Department.department_id)).all()
-    all_grvs = session.scalars(select(Grievance)).all()
+def get_analytics_overview(session: Session, *, include_synthetic: bool = False) -> AnalyticsOverviewResponse:
     now = datetime.now(timezone.utc)
 
+    # Single lightweight pass over only the 6 needed columns (no full ORM rows / text blobs).
+    grvs_stmt = select(
+        Grievance.department_id,
+        Grievance.broad_location_taluka,
+        Grievance.status,
+        Grievance.sensitive,
+        Grievance.ai_auto_closed,
+        Grievance.data_origin,
+        Grievance.due_at,
+    )
+    if not include_synthetic:
+        grvs_stmt = grvs_stmt.where(Grievance.data_origin != "SYNTHETIC_DEMO")
+
+    rows = session.execute(grvs_stmt).all()
+    depts = session.execute(
+        select(Department.department_id, Department.department_name).order_by(Department.department_id)
+    ).all()
+    pending_hitl = (
+        session.scalar(select(func.count()).select_from(HumanApproval).where(HumanApproval.status == "PENDING")) or 0
+    )
+    sla_active = (
+        session.scalar(select(func.count()).select_from(SLAAlert).where(SLAAlert.acknowledged_by.is_(None))) or 0
+    )
+
+    total = len(rows)
+    live = 0
+    open_cnt = 0
+    sensitive_cnt = 0
+    ai_routed = 0
+    dept_stats: dict[str, list[int]] = {}  # [total, open, sens_open, breached_open]
+    taluka_map: dict[str, list[int]] = {}  # [total, open]
+
+    for dept_id, taluka, grv_status, sensitive, ai_auto_closed, data_origin, due_at in rows:
+        if data_origin == "LIVE_DEMO":
+            live += 1
+        if sensitive:
+            sensitive_cnt += 1
+        if ai_auto_closed:
+            ai_routed += 1
+
+        d_bucket = dept_stats.setdefault(dept_id, [0, 0, 0, 0])
+        d_bucket[0] += 1
+
+        t_bucket = taluka_map.setdefault(taluka, [0, 0])
+        t_bucket[0] += 1
+
+        if grv_status in OPEN_STATUSES:
+            open_cnt += 1
+            d_bucket[1] += 1
+            t_bucket[1] += 1
+            if sensitive:
+                d_bucket[2] += 1
+            due_cmp = due_at if due_at.tzinfo else due_at.replace(tzinfo=timezone.utc)
+            if due_cmp < now:
+                d_bucket[3] += 1
+
     dept_workload: list[DepartmentWorkloadItem] = []
-    for d in depts:
-        d_grvs = [g for g in all_grvs if g.department_id == d.department_id]
-        d_open = [g for g in d_grvs if g.status in OPEN_STATUSES]
-        d_sens = [g for g in d_open if g.sensitive]
-        d_breach = [
-            g
-            for g in d_open
-            if (g.due_at if g.due_at.tzinfo else g.due_at.replace(tzinfo=timezone.utc)) < now
-        ]
-        if d_grvs or d.department_id in {"D001", "D002", "D003", "D017", "D020"}:
+    for dept_id, dept_name in depts:
+        stats = dept_stats.get(dept_id)
+        if stats or dept_id in {"D001", "D002", "D003", "D017", "D020"}:
+            s = stats or [0, 0, 0, 0]
             dept_workload.append(
                 DepartmentWorkloadItem(
-                    department_id=d.department_id,
-                    department_name=d.department_name,
-                    open_count=len(d_open),
-                    sensitive_count=len(d_sens),
-                    sla_breached_count=len(d_breach),
+                    department_id=dept_id,
+                    department_name=dept_name,
+                    open_count=s[1],
+                    sensitive_count=s[2],
+                    sla_breached_count=s[3],
                 )
             )
-
-    taluka_map: dict[str, list[int]] = {}
-    for g in all_grvs:
-        counts = taluka_map.setdefault(g.broad_location_taluka, [0, 0])
-        counts[0] += 1
-        if g.status in OPEN_STATUSES:
-            counts[1] += 1
 
     hotspots = [
         TalukaHotspotItem(taluka=t, total_count=vals[0], open_count=vals[1])

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import time
 from typing import Sequence
 
 import numpy as np
@@ -157,18 +158,35 @@ class SemanticCategoryClassifier:
             return [], False
 
         try:
-            self.sync_categories(active_cats, departments=departments)
+            sync_started_at = time.monotonic()
+            indexed_count = self.sync_categories(active_cats, departments=departments)
+            logger.info(
+                "intake_phase phase=category_index_sync duration_ms=%.1f indexed=%s total=%s",
+                (time.monotonic() - sync_started_at) * 1000,
+                indexed_count,
+                len(active_cats),
+            )
+            embedding_started_at = time.monotonic()
             q_vec = self.encoder.encode_one(query_text)
+            logger.info(
+                "intake_phase phase=category_query_embedding duration_ms=%.1f",
+                (time.monotonic() - embedding_started_at) * 1000,
+            )
             if len(q_vec) != self.expected_dim:
                 raise ValueError(
                     f"Query embedding dim mismatch: expected {self.expected_dim}, got {len(q_vec)}"
                 )
 
             if self.category_search_port is not None:
+                search_started_at = time.monotonic()
                 matches = self.category_search_port.search_categories(
                     query_embedding=q_vec,
                     top_k=top_k,
                     active_only=True,
+                )
+                logger.info(
+                    "intake_phase phase=category_vector_search duration_ms=%.1f",
+                    (time.monotonic() - search_started_at) * 1000,
                 )
                 return matches[:top_k], False
 

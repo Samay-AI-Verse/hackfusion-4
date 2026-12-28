@@ -5,8 +5,10 @@ import {
   api,
   getStoredRefreshToken,
   getStoredToken,
+  getStoredUser,
   setStoredRefreshToken,
   setStoredToken,
+  setStoredUser,
 } from "@/lib/api";
 import type { UserProfile } from "@/types/api";
 
@@ -31,24 +33,48 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const token = getStoredToken();
     if (!token) {
+      setStoredUser(null);
       setLoading(false);
       return;
     }
+
+    // Hydrate cached user instantly so pages render without waiting for /auth/me.
+    const cachedUser = getStoredUser();
+    if (cachedUser) {
+      setUser(cachedUser);
+      setLoading(false);
+    }
+
+    let cancelled = false;
     api
       .me()
-      .then((u) => setUser(u))
+      .then((u) => {
+        if (cancelled) return;
+        setStoredUser(u);
+        setUser(u);
+      })
       .catch(() => {
+        if (cancelled) return;
         setStoredToken(null);
         setStoredRefreshToken(null);
+        setStoredUser(null);
         setUser(null);
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const setSession = (token: string, nextUser: UserProfile, refreshToken?: string | null) => {
     setStoredToken(token);
     setStoredRefreshToken(refreshToken ?? null);
+    setStoredUser(nextUser);
     setUser(nextUser);
+    setLoading(false);
   };
 
   const logout = () => {
@@ -60,6 +86,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     setStoredToken(null);
     setStoredRefreshToken(null);
+    setStoredUser(null);
     window.sessionStorage.removeItem("samadhan_pending_google_registration");
     setUser(null);
   };

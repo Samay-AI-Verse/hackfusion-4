@@ -367,3 +367,78 @@ export interface AnalyticsOverviewResponse {
     open_count: number;
   }[];
 }
+
+export interface DepartmentHeadInfo {
+  id: string;
+  full_name: string;
+  email: string;
+  phone_number?: string | null;
+  designation?: string | null;
+  employee_id?: string | null;
+  account_status: string;
+}
+
+export interface DepartmentStaffItem {
+  id: string;
+  full_name: string;
+  email: string;
+  phone_number?: string | null;
+  role: string;
+  designation?: string | null;
+  employee_id?: string | null;
+  account_status: string;
+  active_cases: number;
+  resolved_cases: number;
+  overdue_cases: number;
+  created_at: string;
+}
+
+export interface TalukaWorkloadItem {
+  taluka: string;
+  total: number;
+  active: number;
+  pending_review: number;
+  in_progress: number;
+  resolved: number;
+  overdue: number;
+  critical: number;
+}
+
+export interface MonthlyTrendItem {
+  month: string;
+  assigned: number;
+  resolved: number;
+}
+
+export interface DepartmentManagementSummary {
+  department_id: string;
+  department_name: string;
+  service_scope: string;
+  jurisdiction_type: string;
+  jurisdiction_talukas: string[];
+  contact_email_demo: string;
+  contact_channel: string;
+  notes?: string | null;
+  operational_status: "ACTIVE" | "ATTENTION" | "CRITICAL";
+  department_head: DepartmentHeadInfo | null;
+  total_staff: number;
+  approved_officers: number;
+  pending_staff_requests: number;
+  total_cases: number;
+  active_cases: number;
+  pending_review_cases: number;
+  in_progress_cases: number;
+  resolved_cases: number;
+  overdue_cases: number;
+  critical_cases: number;
+  resolution_rate: number;
+  sla_compliance_rate: number;
+  avg_resolution_hours: number | null;
+  taluka_workload: TalukaWorkloadItem[];
+}
+
+export interface DepartmentManagementDetail extends DepartmentManagementSummary {
+  staff: DepartmentStaffItem[];
+  monthly_trends: MonthlyTrendItem[];
+  categories: CategoryPolicyRecord[];
+}

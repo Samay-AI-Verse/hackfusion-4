@@ -1129,6 +1129,48 @@ def test_dynamic_category_creation_indexes_pgvector_and_enforces_policy(client, 
     assert "C099" not in active_ids
 
 
+def test_intake_reuses_persisted_category_embeddings_across_engine_instances(
+    db_session_factory, test_settings
+) -> None:
+    from app.services.engine_factory import build_ai_engine, set_shared_encoder_for_tests
+
+    class CountingEncoder:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def encode_one(self, text: str) -> list[float]:
+            self.calls += 1
+            vector = [0.0] * 768
+            vector[0] = 1.0
+            return vector
+
+    encoder = CountingEncoder()
+    set_shared_encoder_for_tests(encoder)
+
+    with db_session_factory() as session:
+        first_engine = build_ai_engine(session, test_settings)
+        categories = first_engine.catalog_port.list_categories()
+        departments = first_engine.department_port.list_departments()
+        first_engine.category_classifier.retrieve_candidates(
+            "water supply issue",
+            categories,
+            departments=departments,
+        )
+        category_embedding_calls = encoder.calls - 1
+        assert category_embedding_calls == len([category for category in categories if category.is_active])
+        session.commit()
+
+    with db_session_factory() as session:
+        next_engine = build_ai_engine(session, test_settings)
+        next_engine.category_classifier.retrieve_candidates(
+            "water supply is interrupted",
+            next_engine.catalog_port.list_categories(),
+            departments=next_engine.department_port.list_departments(),
+        )
+
+    assert encoder.calls == category_embedding_calls + 2
+
+
 def test_multi_issue_submit_creates_prepopulated_follow_up_draft(client, monkeypatch) -> None:
     from samadhan_ai.contracts import ExtractedIssueItem, IntakeDraftOutput, IntakeExtraction
     from samadhan_ai.nodes.intake_node import IntakeAgent

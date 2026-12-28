@@ -192,8 +192,14 @@ def my_notifications(
     if actor.role == "CITIZEN":
         stmt = stmt.where(Notification.user_id == actor.id)
     elif actor.role == "OFFICER":
+        dept_grievance_ids = select(Grievance.id).where(Grievance.department_id == actor.department_id)
         stmt = stmt.where(
-            (Notification.user_id == actor.id) | (Notification.recipient_role == "OFFICER")
+            (Notification.user_id == actor.id)
+            | (
+                Notification.user_id.is_(None)
+                & (Notification.recipient_role == "OFFICER")
+                & Notification.grievance_id.in_(dept_grievance_ids)
+            )
         )
     elif actor.role == "DEPARTMENT":
         stmt = (
@@ -245,7 +251,6 @@ def mark_notification_read(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cannot modify another user's notification.")
     notif.is_read = True
     db.commit()
-    db.refresh(notif)
     return NotificationItem(
         id=notif.id,
         grievance_id=notif.grievance_id,

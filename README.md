@@ -75,7 +75,7 @@ samadhan-setu/
 
 | Domain | Endpoints | Description |
 | :--- | :--- | :--- |
-| **Authentication & Access** | `POST /auth/register`, `POST /auth/register-official`, `POST /auth/login`, `GET /auth/me`, `GET /auth/department-requests`, `PATCH /auth/department-requests/{id}`, `GET /auth/officer-requests`, `PATCH /auth/officer-requests/{id}` | Citizen, Department, Officer, and Admin roles; department access is approved by Admin, officer access by its Department |
+| **Authentication & Access** | `POST /auth/register`, `POST /auth/register-official`, `POST /auth/login`, `POST /auth/google/mobile`, `GET /auth/me`, `GET /auth/department-requests`, `PATCH /auth/department-requests/{id}`, `GET /auth/officer-requests`, `PATCH /auth/officer-requests/{id}` | Citizen, Department, Officer, and Admin roles; department access is approved by Admin, officer access by its Department |
 | **Catalog & Policy** | `GET /categories`, `PATCH /categories/{category_id}`, `GET /departments` | Category Master policies, SLAs, and department directory |
 | **Intake & Attachments** | `POST /grievances/intake-draft`, `POST /grievances/attachments`, `GET /grievances/attachments/{id}`, `POST /grievances` | Guardrailed multi-turn chat intake, raw photo evidence upload (non-AI), and grievance submission |
 | **Tracking & Feedback** | `GET /grievances/my`, `GET /grievances/track/{tracking_code}`, `POST /grievances/{id}/feedback` | Citizen history, public tracker, resolution confirmation or dispute-reopen loop |
@@ -85,6 +85,41 @@ samadhan-setu/
 | **Health** | `GET /health`, `GET /health/ready` | Service liveness and PostgreSQL/`pgvector` readiness checks |
 
 Official account access follows a two-step approval: a new Department account remains locked until an Admin approves it; an Officer account remains locked until an approved Department manager approves it. New grievances are routed to their policy-selected department and, when an approved officer is available, assigned to the least-loaded officer in that department.
+
+### WhatsApp & Notification Setup
+
+The platform includes a separate, opt-in Meta WhatsApp Cloud API integration. It supports:
+
+- Citizen WhatsApp opt-in, complaint drafting/submission, status tracking, and `STOP` opt-out.
+- Automatic submission confirmation and status email/WhatsApp delivery.
+- Least-loaded approved officer assignment plus department/officer WhatsApp assignment notifications.
+- Signed WhatsApp `ACCEPT <token>` / `ACK <token>` staff actions with expiry and one-time use.
+- Durable `notification_deliveries` with retry state and duplicate-event protection.
+
+Configure these values in `infrastructure/.env`:
+
+```env
+SMTP_HOST=
+SMTP_PORT=587
+SMTP_USERNAME=
+SMTP_PASSWORD=
+SMTP_FROM_EMAIL=
+SMTP_STARTTLS=true
+SMTP_USE_SSL=false
+
+WHATSAPP_VERIFY_TOKEN=
+WHATSAPP_APP_SECRET=
+WHATSAPP_ACCESS_TOKEN=
+WHATSAPP_PHONE_NUMBER_ID=
+WHATSAPP_GRAPH_API_VERSION=v23.0
+WHATSAPP_TEMPLATE_CITIZEN_SUBMITTED=
+WHATSAPP_TEMPLATE_CITIZEN_STATUS=
+WHATSAPP_TEMPLATE_STAFF_ASSIGNMENT=
+WHATSAPP_TEMPLATE_STAFF_STATUS=
+WHATSAPP_TEMPLATE_LANGUAGE=en_US
+```
+
+Create and approve the WhatsApp templates in Meta, register the public HTTPS webhook at `POST /api/v1/integrations/whatsapp/webhook`, and configure the matching `GET` verification URL. Meta requires a public HTTPS callback; use a tunnel such as ngrok only for local testing. Real delivery stays disabled until access token, phone number ID, app secret, and templates are configured.
 
 ### Standalone AI Core API (`http://localhost:8001` · Swagger: `/docs`)
 
@@ -121,6 +156,8 @@ Populate `infrastructure/.env` with:
 5. Set `GOOGLE_REDIRECT_URI` to the exact redirect URI registered in Google Cloud Console. Set `GOOGLE_FRONTEND_REDIRECT_URI=http://localhost:3000/login` (or your deployed login URL).
 
 This login flow uses Google OAuth/OpenID Connect and does **not** need a Google API key. Google sign-in is optional; citizen email/password login remains available.
+
+For native mobile sign-in, configure Android/iOS OAuth clients for the app identifiers and signing configuration. Set `GOOGLE_SERVER_CLIENT_ID` in the Flutter build to the same Web application client ID configured as backend `GOOGLE_CLIENT_ID`. The app posts the native ID token to `POST /api/v1/auth/google/mobile`; the backend verifies it and issues a normal session. New users become Citizens; a verified email may link an eligible existing account. Admin, pending, and inactive accounts are denied. Never put `GOOGLE_CLIENT_SECRET` in the app.
 
 > If your host machine already runs a local PostgreSQL instance on port `5432`, set `POSTGRES_PORT=5434` (and `@localhost:5434` in `DATABASE_URL` / `SYNC_DATABASE_URL` / `CHECKPOINTER_DATABASE_URL`) in `infrastructure/.env`.
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
@@ -10,6 +11,7 @@ import {
   FolderOpen,
   LockKeyhole,
   RefreshCw,
+  UserPlus,
   Users,
   X,
 } from "lucide-react";
@@ -116,16 +118,50 @@ function OfficerRosterCard({ officer }: { officer: OfficerRosterItem }) {
 export default function DepartmentDashboardPage() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
+  const [showAddOfficer, setShowAddOfficer] = useState(false);
+  const [officerForm, setOfficerForm] = useState({
+    full_name: "",
+    email: "",
+    phone_number: "",
+    password: "",
+    designation: "",
+    employee_id: "",
+  });
+  const [officerFormMsg, setOfficerFormMsg] = useState<string | null>(null);
+
+  const addOfficer = useMutation({
+    mutationFn: () =>
+      api.createOfficer({
+        full_name: officerForm.full_name.trim(),
+        email: officerForm.email.trim(),
+        phone_number: officerForm.phone_number.trim(),
+        password: officerForm.password,
+        designation: officerForm.designation.trim() || undefined,
+        employee_id: officerForm.employee_id.trim() || undefined,
+      }),
+    onSuccess: (created) => {
+      setOfficerFormMsg(`Officer ${created.full_name} added & activated! WhatsApp alert queued.`);
+      setOfficerForm({
+        full_name: "",
+        email: "",
+        phone_number: "",
+        password: "",
+        designation: "",
+        employee_id: "",
+      });
+      queryClient.invalidateQueries({ queryKey: ["department-officers"] });
+    },
+  });
 
   const officers = useQuery({
     queryKey: ["pending-officers"],
-    queryFn: api.pendingOfficerRequests,
+    queryFn: () => api.pendingOfficerRequests(),
     refetchInterval: 30_000,
   });
 
   const officerRoster = useQuery({
     queryKey: ["department-officers"],
-    queryFn: api.departmentOfficers,
+    queryFn: () => api.departmentOfficers(),
     refetchInterval: 30_000,
   });
 
@@ -184,22 +220,133 @@ export default function DepartmentDashboardPage() {
           : "Officer access and assigned grievances"
       }
       headerActions={
-        <button
-          suppressHydrationWarning
-          type="button"
-          onClick={handleRefresh}
-          disabled={grievances.isFetching || officers.isFetching}
-          className="inline-flex items-center gap-1.5 rounded-[10px] border border-[#d6cfc2] bg-[#faf8f4] px-3 py-1.5 text-xs font-semibold text-[#292524] transition hover:border-[#cf6d39] hover:text-[#cf6d39] disabled:opacity-50"
-          title="Refresh cases and officer requests"
-        >
-          <RefreshCw
-            className={`h-3.5 w-3.5 ${grievances.isFetching || officers.isFetching ? "animate-spin" : ""}`}
-          />
-          Refresh
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            suppressHydrationWarning
+            type="button"
+            onClick={() => {
+              setOfficerFormMsg(null);
+              addOfficer.reset();
+              setShowAddOfficer((v) => !v);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-[10px] bg-[#161614] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#cf6d39]"
+          >
+            <UserPlus className="h-3.5 w-3.5" />
+            Add Officer
+          </button>
+          <button
+            suppressHydrationWarning
+            type="button"
+            onClick={handleRefresh}
+            disabled={grievances.isFetching || officers.isFetching}
+            className="inline-flex items-center gap-1.5 rounded-[10px] border border-[#d6cfc2] bg-[#faf8f4] px-3 py-1.5 text-xs font-semibold text-[#292524] transition hover:border-[#cf6d39] hover:text-[#cf6d39] disabled:opacity-50"
+            title="Refresh cases and officer requests"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${grievances.isFetching || officers.isFetching ? "animate-spin" : ""}`}
+            />
+            Refresh
+          </button>
+        </div>
       }
     >
       <div className="space-y-6">
+        {showAddOfficer && (
+          <section className="rounded-2xl border border-[#e0d9cc] bg-white p-5 shadow-sm">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold text-[#161614]">Add New Field Officer</h2>
+                <p className="mt-0.5 text-xs text-[#78716c]">
+                  Creates an approved officer under {deptLabel || "your department"} and enables WhatsApp assignment alerts.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAddOfficer(false)}
+                className="rounded-lg p-1 text-[#78716c] hover:bg-[#f0ebe2]"
+                aria-label="Close form"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form
+              className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
+              onSubmit={(e) => {
+                e.preventDefault();
+                setOfficerFormMsg(null);
+                addOfficer.mutate();
+              }}
+            >
+              <input
+                required
+                minLength={2}
+                placeholder="Full name"
+                value={officerForm.full_name}
+                onChange={(e) => setOfficerForm((p) => ({ ...p, full_name: e.target.value }))}
+                className="rounded-xl border border-[#d6cfc2] bg-[#faf8f4] px-3 py-2 text-xs text-[#161614] outline-none focus:border-[#cf6d39]"
+              />
+              <input
+                required
+                type="email"
+                placeholder="Email address"
+                value={officerForm.email}
+                onChange={(e) => setOfficerForm((p) => ({ ...p, email: e.target.value }))}
+                className="rounded-xl border border-[#d6cfc2] bg-[#faf8f4] px-3 py-2 text-xs text-[#161614] outline-none focus:border-[#cf6d39]"
+              />
+              <input
+                required
+                pattern="[6-9][0-9]{9}"
+                title="Enter a valid 10-digit Indian mobile number"
+                placeholder="WhatsApp mobile (10 digits)"
+                value={officerForm.phone_number}
+                onChange={(e) =>
+                  setOfficerForm((p) => ({
+                    ...p,
+                    phone_number: e.target.value.replace(/\D/g, "").slice(0, 10),
+                  }))
+                }
+                className="rounded-xl border border-[#d6cfc2] bg-[#faf8f4] px-3 py-2 text-xs text-[#161614] outline-none focus:border-[#cf6d39]"
+              />
+              <input
+                required
+                minLength={8}
+                type="password"
+                placeholder="Temporary password (min 8 chars)"
+                value={officerForm.password}
+                onChange={(e) => setOfficerForm((p) => ({ ...p, password: e.target.value }))}
+                className="rounded-xl border border-[#d6cfc2] bg-[#faf8f4] px-3 py-2 text-xs text-[#161614] outline-none focus:border-[#cf6d39]"
+              />
+              <input
+                placeholder="Designation (optional)"
+                value={officerForm.designation}
+                onChange={(e) => setOfficerForm((p) => ({ ...p, designation: e.target.value }))}
+                className="rounded-xl border border-[#d6cfc2] bg-[#faf8f4] px-3 py-2 text-xs text-[#161614] outline-none focus:border-[#cf6d39]"
+              />
+              <input
+                placeholder="Employee ID (optional)"
+                value={officerForm.employee_id}
+                onChange={(e) => setOfficerForm((p) => ({ ...p, employee_id: e.target.value }))}
+                className="rounded-xl border border-[#d6cfc2] bg-[#faf8f4] px-3 py-2 text-xs text-[#161614] outline-none focus:border-[#cf6d39]"
+              />
+              <div className="sm:col-span-2 lg:col-span-3 flex flex-wrap items-center gap-3">
+                <button
+                  type="submit"
+                  disabled={addOfficer.isPending}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-600 disabled:opacity-50"
+                >
+                  <UserPlus className="h-3.5 w-3.5" />
+                  {addOfficer.isPending ? "Adding..." : "Create & Activate Officer"}
+                </button>
+                {officerFormMsg && (
+                  <p className="text-xs font-medium text-emerald-700">{officerFormMsg}</p>
+                )}
+                {addOfficer.isError && (
+                  <p className="text-xs font-medium text-rose-700">{addOfficer.error.message}</p>
+                )}
+              </div>
+            </form>
+          </section>
+        )}
         {/* KPI Cards */}
         <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-2xl border border-[#e0d9cc] bg-[#faf8f4] p-5">
@@ -473,7 +620,7 @@ export default function DepartmentDashboardPage() {
                       <span
                         className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${statusClass}`}
                       >
-                        {item.status}
+                        {item.status === "Pending Human Review" ? "Specialist Review" : item.status}
                       </span>
                     </div>
                     <p className="mt-2 text-sm text-[#292524] line-clamp-2">

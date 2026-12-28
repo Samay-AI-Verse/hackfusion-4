@@ -103,25 +103,22 @@ def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="This session is no longer active. Please sign in again.",
         )
-    user_session = db.scalar(
-        select(UserSession).where(
+    row = db.execute(
+        select(User)
+        .join(UserSession, UserSession.user_id == User.id)
+        .where(
             UserSession.id == token_user.session_id,
             UserSession.user_id == token_user.id,
             UserSession.revoked_at.is_(None),
             UserSession.expires_at > datetime.now(timezone.utc),
         )
-    )
-    if user_session is None:
+    ).scalar_one_or_none()
+    if row is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="This session is no longer active. Please sign in again.",
         )
-    user = db.get(User, token_user.id)
-    if user is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="The account for this session no longer exists.",
-        )
+    user = row
     if user.account_status != "APPROVED":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -135,6 +132,7 @@ def get_current_user(
         department_id=user.department_id,
         preferred_language=user.preferred_language,
         account_status=user.account_status,
+        session_id=token_user.session_id,
     )
 
 

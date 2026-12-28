@@ -61,8 +61,6 @@ class PolicyGate:
             reasons.append("SENSITIVE_FLAG_TRUE:MANDATORY_HUMAN_REVIEW")
         if cat.identity_hiding:
             reasons.append("IDENTITY_HIDING_TRUE:MASK_PII_AND_HUMAN_REVIEW")
-        if not cat.auto_resolution_allowed:
-            reasons.append("AUTO_RESOLUTION_DISABLED_BY_CATEGORY_MASTER")
 
         if extraction.used_fallback:
             reasons.append("LLM_FALLBACK_USED:MANUAL_TRIAGE_REQUIRED")
@@ -72,17 +70,23 @@ class PolicyGate:
             )
         if extraction.missing_fields:
             reasons.append(f"MISSING_FIELDS:{','.join(extraction.missing_fields)}")
+
+        # Advisory signals (DO NOT block autonomous routing for routine civic complaints):
+        # - duplicate_candidates: Action Agent still proposes a duplicate cluster while preserving
+        #   individual tracking and routing to the department & best officer immediately.
+        # - rag_degraded: Historical precedent search is advisory context only.
+        # - not cat.auto_resolution_allowed: Only blocks auto-CLOSURE, not auto-ROUTING.
+        advisory_notes: list[str] = []
         if duplicate_candidates:
-            reasons.append(f"DUPLICATE_CANDIDATES_FOUND:{len(duplicate_candidates)}")
+            advisory_notes.append(f"DUPLICATE_CLUSTER_PROPOSED:{len(duplicate_candidates)}")
         if rag_degraded:
-            reasons.append("VECTOR_RAG_UNAVAILABLE:HUMAN_VERIFICATION_RECOMMENDED")
+            advisory_notes.append("VECTOR_RAG_UNAVAILABLE:ROUTED_BY_POLICY_MASTER")
 
         requires_hitl = bool(reasons)
         is_routine_auto_eligible = (
             not requires_hitl
             and not cat.sensitive
             and not cat.identity_hiding
-            and cat.auto_resolution_allowed
         )
 
         # Sensitive/identity-hiding/HITL cases NEVER auto-close.
@@ -90,19 +94,24 @@ class PolicyGate:
         # auto-route with a dispatched work-order to 'In Progress' so a human officer verifies closure.
         # Digital/advisory routine categories in `settings.auto_close_categories` may auto-resolve
         # under AI_SYSTEM (always reversible via citizen DISPUTED feedback).
-        allow_auto_close = is_routine_auto_eligible and (cat.category_id in set(self.settings.auto_close_categories))
+        allow_auto_close = (
+            is_routine_auto_eligible
+            and cat.auto_resolution_allowed
+            and (cat.category_id in set(self.settings.auto_close_categories))
+        )
 
-        if cat.sensitive or not cat.auto_resolution_allowed:
-            policy_rule = f"{cat.category_id}: {cat.policy_note}"
+        advisory_suffix = f" [Advisory: {'; '.join(advisory_notes)}]" if advisory_notes else ""
+        if cat.sensitive or cat.identity_hiding:
+            policy_rule = f"{cat.category_id}: {cat.policy_note}{advisory_suffix}"
         elif requires_hitl:
-            policy_rule = f"{cat.category_id}: Routed to human review gate ({'; '.join(reasons)})"
+            policy_rule = f"{cat.category_id}: Specialist review required ({'; '.join(reasons)}){advisory_suffix}"
         elif is_routine_auto_eligible and not allow_auto_close:
             policy_rule = (
                 f"{cat.category_id}: Auto-routed to {cat.responsible_department_id} with work-order "
-                "(In Progress; ground resolution requires officer confirmation)."
+                f"(In Progress; ground resolution requires officer confirmation).{advisory_suffix}"
             )
         else:
-            policy_rule = f"{cat.category_id}: {cat.policy_note}"
+            policy_rule = f"{cat.category_id}: {cat.policy_note}{advisory_suffix}"
 
         return PolicyDecision(
             gate_outcome="AUTO_ROUTE_ALLOWED" if is_routine_auto_eligible else "HUMAN_REVIEW_REQUIRED",

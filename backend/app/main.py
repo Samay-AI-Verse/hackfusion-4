@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -13,10 +15,13 @@ from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
-from app.api.v1 import auth, catalog, grievances, operations
+from app.api.v1 import auth, catalog, communications, grievances, operations
 from app.core.config import BackendSettings, get_settings
 from app.core.database import init_db_session_factory
 from app.jobs.sla_scheduler import start_sla_scheduler
+from app.jobs.communication_scheduler import start_communication_scheduler
+
+logger = logging.getLogger(__name__)
 
 
 def _upgrade_database(settings: BackendSettings) -> None:
@@ -42,18 +47,32 @@ def create_app() -> FastAPI:
             if runtime_settings.enable_sla_scheduler
             else None
         )
-        if runtime_settings.app_env != "test":
+        communication_scheduler = start_communication_scheduler()
+        should_warmup = (
+            runtime_settings.app_env != "test"
+            and runtime_settings.enable_encoder_warmup
+            and not (
+                runtime_settings.app_env.lower() == "production"
+                and runtime_settings.embedding_provider.lower() == "local"
+            )
+        )
+        if should_warmup:
             import threading
 
             from app.services.engine_factory import get_shared_encoder
 
             def _warmup_encoder() -> None:
+                warmup_started_at = time.monotonic()
                 try:
                     enc = get_shared_encoder(runtime_settings)
                     if hasattr(enc, "warmup"):
                         enc.warmup()
+                    logger.info(
+                        "embedding_model_warmup duration_ms=%.1f",
+                        (time.monotonic() - warmup_started_at) * 1000,
+                    )
                 except Exception:
-                    pass
+                    logger.exception("Embedding model warmup failed; first intake may incur model-load delay.")
 
             threading.Thread(target=_warmup_encoder, daemon=True, name="encoder-warmup").start()
         try:
@@ -61,6 +80,7 @@ def create_app() -> FastAPI:
         finally:
             if scheduler is not None:
                 scheduler.shutdown(wait=False)
+            communication_scheduler.shutdown(wait=False)
 
     app = FastAPI(
         title=settings.app_name,
@@ -85,6 +105,7 @@ def create_app() -> FastAPI:
     app.include_router(catalog.router, prefix=settings.api_v1_prefix)
     app.include_router(grievances.router, prefix=settings.api_v1_prefix)
     app.include_router(operations.router, prefix=settings.api_v1_prefix)
+    app.include_router(communications.router, prefix=settings.api_v1_prefix)
 
     return app
 

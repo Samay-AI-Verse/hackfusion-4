@@ -6,6 +6,7 @@ import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Literal, cast
 
 from fastapi import HTTPException, status
 from sqlalchemy import desc, func, select
@@ -24,6 +25,7 @@ from app.schemas.grievances import (
     CitizenFeedbackRequest,
     CreateGrievanceRequest,
     CreateGrievanceResponse,
+    GenerateSummaryResponse,
     GrievanceDetailResponse,
     GrievanceSummaryItem,
     HumanApprovalItem,
@@ -34,6 +36,7 @@ from app.schemas.grievances import (
     WorkOrderItem,
 )
 from app.services.engine_factory import build_ai_engine, get_shared_encoder
+from app.services.notification_service import queue_grievance_notifications
 from database.schema import (
     AuditLog,
     ClusterMember,
@@ -250,7 +253,7 @@ def create_intake_draft(
     ext = draft_out.extraction
     now_iso = datetime.now(timezone.utc).isoformat()
     latest_user_msg = (raw_text or "").strip() or ext.original_text.splitlines()[-1]
-    assistant_msg = (ext.assistant_reply_localized or ext.confirmation_prompt_localized).strip()
+    assistant_msg = (ext.assistant_reply_localized or ext.confirmation_prompt_localized or "").strip()
 
     # Check live tracking status when citizen asks about a GRV-... code inside chat
     tracking_preview: PublicTrackResponse | None = None
@@ -277,12 +280,12 @@ def create_intake_draft(
         if existing_draft is not None:
             existing_draft.status = "CANCELLED"
             existing_draft.conversation_history = updated_history
-            session.commit()
+        session.commit()
         return IntakeDraftResponse(
             draft_id=None,
             model_used=draft_out.model_used,
             extraction=ext,
-            conversation_history=[ChatMessageItem(**m) for m in updated_history],
+            conversation_history=[ChatMessageItem.model_validate(m) for m in updated_history],
             turn_number=1,
             attachments=[],
             langfuse_trace_id=draft_out.langfuse_trace_id,
@@ -294,18 +297,18 @@ def create_intake_draft(
         attachments: list[AttachmentItem] = []
         if existing_draft is not None:
             existing_draft.conversation_history = updated_history
-            session.commit()
             attachments = [
                 _attachment_to_item(a)
                 for a in session.scalars(
                     select(GrievanceAttachment).where(GrievanceAttachment.draft_id == existing_draft.id)
                 ).all()
             ]
+        session.commit()
         return IntakeDraftResponse(
             draft_id=existing_draft.id if existing_draft else None,
             model_used=draft_out.model_used,
             extraction=ext,
-            conversation_history=[ChatMessageItem(**m) for m in updated_history],
+            conversation_history=[ChatMessageItem.model_validate(m) for m in updated_history],
             turn_number=existing_draft.turn_count if existing_draft else 1,
             attachments=attachments,
             tracking_preview=tracking_preview,
@@ -720,7 +723,11 @@ def submit_grievance(
                 broad_location_locality=locality,
                 citizen_provided_location=f"{locality}, {taluka}" if taluka != "Unspecified" else locality,
                 duration_text=sec.duration_text or extraction.duration_text,
-                urgency=sec_cat.default_priority if sec_cat.sensitive else extraction.urgency,
+                urgency=(
+                    cast(Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"], sec_cat.default_priority)
+                    if sec_cat.sensitive and sec_cat.default_priority in ("LOW", "MEDIUM", "HIGH", "CRITICAL")
+                    else extraction.urgency
+                ),
                 sentiment=extraction.sentiment,
                 confidence=extraction.confidence,
                 missing_fields=[],
@@ -879,6 +886,25 @@ def submit_grievance(
             session.flush()
             follow_up_draft_id = follow_up.id
 
+    notification_event_id = f"submitted:{req.idempotency_key}"
+    queue_grievance_notifications(
+        session,
+        grv,
+        settings,
+        event="submitted",
+        event_id=notification_event_id,
+    )
+    for additional in additional_grievances:
+        additional_grv = session.get(Grievance, additional.id)
+        if additional_grv is not None:
+            queue_grievance_notifications(
+                session,
+                additional_grv,
+                settings,
+                event="submitted",
+                event_id=f"{notification_event_id}:{additional_grv.id}",
+            )
+
     session.commit()
     session.refresh(grv)
 
@@ -968,6 +994,13 @@ def decide_human_approval(
             )
         )
 
+    queue_grievance_notifications(
+        session,
+        grv,
+        settings,
+        event="assignment",
+        event_id=f"hitl-approval:{approval.id}",
+    )
     session.commit()
     return ApprovalDecisionResponse(
         approval_id=approval.id,
@@ -989,8 +1022,11 @@ def list_grievances(
     limit: int = 50,
     offset: int = 0,
     mine_only: bool = False,
+    include_synthetic: bool = False,
 ) -> list[GrievanceSummaryItem]:
     stmt = select(Grievance, User.full_name).outerjoin(User, Grievance.citizen_id == User.id)
+    if not include_synthetic:
+        stmt = stmt.where(Grievance.data_origin != "SYNTHETIC_DEMO")
     if mine_only or actor.role == "CITIZEN":
         stmt = stmt.where(Grievance.citizen_id == actor.id)
     elif actor.role == "DEPARTMENT":
@@ -1214,6 +1250,7 @@ def reassign_grievance(
     grievance_id: uuid.UUID,
     req: AssignGrievanceRequest,
     actor: AuthenticatedUser,
+    settings: BackendSettings,
 ) -> GrievanceSummaryItem:
     grv = session.get(Grievance, grievance_id)
     if grv is None:
@@ -1238,6 +1275,13 @@ def reassign_grievance(
             reasoning_summary=f"Reassigned {old_dept} -> {dept.department_id}: {req.reason}",
         )
     )
+    queue_grievance_notifications(
+        session,
+        grv,
+        settings,
+        event="assignment",
+        event_id=f"assignment:{uuid.uuid4()}",
+    )
     session.commit()
     session.refresh(grv)
     return _to_summary(grv)
@@ -1248,6 +1292,7 @@ def update_grievance_status(
     grievance_id: uuid.UUID,
     req: UpdateStatusRequest,
     actor: AuthenticatedUser,
+    settings: BackendSettings,
 ) -> GrievanceSummaryItem:
     grv = session.get(Grievance, grievance_id)
     if grv is None:
@@ -1299,6 +1344,13 @@ def update_grievance_status(
                 message=f"Your grievance {grv.tracking_code} status is now '{req.new_status}'.",
             )
         )
+    queue_grievance_notifications(
+        session,
+        grv,
+        settings,
+        event="status",
+        event_id=f"status:{uuid.uuid4()}",
+    )
     session.commit()
     session.refresh(grv)
     return _to_summary(grv)
@@ -1309,6 +1361,7 @@ def record_citizen_feedback(
     grievance_id: uuid.UUID,
     req: CitizenFeedbackRequest,
     actor: AuthenticatedUser,
+    settings: BackendSettings,
 ) -> GrievanceSummaryItem:
     grv = session.get(Grievance, grievance_id)
     if grv is None:
@@ -1356,6 +1409,13 @@ def record_citizen_feedback(
             affected_record=grv.tracking_code,
             reasoning_summary=notes,
         )
+    )
+    queue_grievance_notifications(
+        session,
+        grv,
+        settings,
+        event="status",
+        event_id=f"feedback:{uuid.uuid4()}",
     )
     session.commit()
     session.refresh(grv)
@@ -1527,3 +1587,54 @@ def get_attachment_for_actor(
     if not Path(att.storage_path).exists():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Attachment file missing on storage.")
     return att
+
+
+def generate_grievance_ai_summary(
+    session: Session,
+    grievance_id: uuid.UUID,
+    actor: AuthenticatedUser,
+    settings: BackendSettings,
+    force: bool = False,
+) -> GenerateSummaryResponse:
+    """Generate and persist a rich 3-4 sentence executive AI summary for a grievance."""
+    grv = session.get(Grievance, grievance_id)
+    if grv is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grievance not found.")
+    _assert_can_view_grievance(grv, actor)
+
+    existing = (grv.ai_summary or "").strip()
+    is_already_detailed = len(existing) >= 120 and (". " in existing or existing.endswith("."))
+    if not force and is_already_detailed:
+        return GenerateSummaryResponse(
+            grievance_id=grv.id,
+            ai_summary=existing,
+            model_used="cached-db-summary",
+            cached=True,
+        )
+
+    dept = session.get(Department, grv.department_id)
+    cat = session.get(GrievanceCategory, grv.category_id)
+    engine = build_ai_engine(session, settings)
+    summary, model_used = engine.generate_case_summary(
+        complaint_text=grv.complaint_text or "",
+        normalized_text_en=grv.normalized_text_en,
+        current_summary=existing or None,
+        taluka=grv.broad_location_taluka or "",
+        locality=grv.broad_location_locality or "",
+        department_name=dept.department_name if dept else grv.department_id,
+        category_name=(f"{cat.category} — {cat.subcategory}" if cat else grv.category_id),
+        priority=grv.priority or "MEDIUM",
+        status=grv.status or "",
+        identity_hiding=bool(grv.identity_hiding),
+    )
+
+    grv.ai_summary = summary
+    session.add(grv)
+    session.commit()
+    session.refresh(grv)
+    return GenerateSummaryResponse(
+        grievance_id=grv.id,
+        ai_summary=summary,
+        model_used=model_used,
+        cached=False,
+    )

@@ -414,8 +414,9 @@ class SqlAlchemyActionDispatcherPort:
 class PgCategorySearchPort:
     """Pgvector (and SQLite NumPy fallback) adapter for dynamic category embedding storage & lookup."""
 
-    def __init__(self, session: Session) -> None:
+    def __init__(self, session: Session, *, commit_on_upsert: bool = True) -> None:
         self.session = session
+        self.commit_on_upsert = commit_on_upsert
 
     def _is_postgres(self) -> bool:
         bind = self.session.get_bind()
@@ -481,7 +482,10 @@ class PgCategorySearchPort:
                             content_for_embedding=rec.content_for_embedding,
                         )
                     )
-        self.session.commit()
+        if self.commit_on_upsert:
+            self.session.commit()
+        else:
+            self.session.flush()
         return len(records)
 
     def search_categories(

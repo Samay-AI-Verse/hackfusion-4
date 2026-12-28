@@ -11,10 +11,12 @@ export function StatusBadge({ status }: { status: string }) {
     Closed: "bg-slate-200 text-slate-800 border-slate-300",
     Reopened: "bg-rose-50 text-rose-800 border-rose-300",
   };
+  const displayLabel =
+    status === "Pending Human Review" ? "Specialist Review" : status;
   const cls = styles[status] || "bg-slate-100 text-slate-700 border-slate-300";
   return (
     <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-medium ${cls}`}>
-      {status}
+      {displayLabel}
     </span>
   );
 }
@@ -41,13 +43,13 @@ export function PolicyGateBadge({ sensitive, identityHiding }: { sensitive: bool
   if (sensitive || identityHiding) {
     return (
       <span className="inline-flex items-center rounded-md border border-rose-300 bg-rose-50 px-2 py-0.5 text-xs font-semibold text-rose-800">
-        SENSITIVE · HITL REQUIRED
+        PROTECTED · SPECIALIST REVIEW
       </span>
     );
   }
   return (
     <span className="inline-flex items-center rounded-md border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-800">
-      STANDARD POLICY
+      AUTO-ROUTED
     </span>
   );
 }

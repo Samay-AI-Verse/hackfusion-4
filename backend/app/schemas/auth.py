@@ -17,12 +17,13 @@ class RegisterRequest(BaseModel):
     password: str = Field(min_length=8, max_length=128)
     full_name: str = Field(min_length=2, max_length=160)
     phone_number: str | None = None
+    email_notifications_enabled: bool = False
     preferred_language: Literal["en", "hi", "mr"] = "en"
 
     @field_validator("phone_number")
     @classmethod
     def _clean_phone(cls, value: str | None) -> str | None:
-        return _normalize_indian_mobile(value) if value else None
+        return normalize_indian_mobile(value) if value else None
 
     @field_validator("full_name")
     @classmethod
@@ -33,7 +34,7 @@ class RegisterRequest(BaseModel):
         return cleaned
 
 
-def _normalize_indian_mobile(value: str) -> str:
+def normalize_indian_mobile(value: str) -> str:
     digits = re.sub(r"\D", "", value or "")
     if len(digits) == 12 and digits.startswith("91"):
         digits = digits[2:]
@@ -60,11 +61,12 @@ class OfficialRegisterRequest(OfficialVerificationFields):
     phone_number: str
     role: Literal["DEPARTMENT", "OFFICER"]
     department_id: str = Field(min_length=1, max_length=16)
+    email_notifications_enabled: bool = False
 
     @field_validator("phone_number")
     @classmethod
     def _clean_phone(cls, value: str) -> str:
-        return _normalize_indian_mobile(value)
+        return normalize_indian_mobile(value)
 
     @field_validator("full_name")
     @classmethod
@@ -103,6 +105,27 @@ class OfficerRosterItem(OfficialAccountItem):
     resolved_cases: int = 0
 
 
+class CreateOfficerRequest(OfficialVerificationFields):
+    full_name: str = Field(min_length=2, max_length=160)
+    email: EmailStr
+    password: str = Field(min_length=8, max_length=128)
+    phone_number: str
+    department_id: str | None = Field(default=None, max_length=16)
+
+    @field_validator("phone_number")
+    @classmethod
+    def _clean_phone(cls, value: str) -> str:
+        return normalize_indian_mobile(value)
+
+    @field_validator("full_name")
+    @classmethod
+    def _clean_full_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if len(cleaned) < 2:
+            raise ValueError("Please enter the officer's full name.")
+        return cleaned
+
+
 class LoginRequest(BaseModel):
     email: str = Field(min_length=3, max_length=180)
     password: str = Field(min_length=1, max_length=128)
@@ -129,6 +152,8 @@ class UserProfile(BaseModel):
     preferred_language: str
     account_status: Literal["PENDING", "APPROVED", "REJECTED"] = "APPROVED"
     gender: str | None = None
+    phone_number: str | None = None
+    email_notifications_enabled: bool = False
 
 
 class OfficialRegistrationResponse(BaseModel):
@@ -149,6 +174,18 @@ class GoogleAuthStartResponse(BaseModel):
     authorization_url: str
 
 
+class GoogleMobileSignInRequest(BaseModel):
+    id_token: str = Field(min_length=1, max_length=8192)
+
+
+class GoogleMobileStartResponse(BaseModel):
+    status: Literal["authenticated", "registration_required"]
+    token: TokenResponse | None = None
+    pending_registration_token: str | None = None
+    email: str | None = None
+    full_name: str | None = None
+
+
 class GoogleCompleteRegistrationRequest(OfficialVerificationFields):
     pending_registration_token: str = Field(min_length=16, max_length=256)
     full_name: str = Field(min_length=2, max_length=160)
@@ -156,6 +193,7 @@ class GoogleCompleteRegistrationRequest(OfficialVerificationFields):
     department_id: str | None = Field(default=None, max_length=16)
     gender: Literal["Male", "Female", "Other", "Prefer not to say"] | None = None
     phone_number: str
+    email_notifications_enabled: bool = False
     preferred_language: Literal["en", "hi", "mr"] = "en"
     password: str = Field(min_length=8, max_length=128)
     confirm_password: str = Field(min_length=8, max_length=128)
@@ -163,7 +201,7 @@ class GoogleCompleteRegistrationRequest(OfficialVerificationFields):
     @field_validator("phone_number")
     @classmethod
     def _clean_phone(cls, value: str) -> str:
-        return _normalize_indian_mobile(value)
+        return normalize_indian_mobile(value)
 
     @field_validator("full_name")
     @classmethod

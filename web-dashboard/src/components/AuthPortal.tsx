@@ -91,7 +91,7 @@ export function AuthPortal() {
           };
           if (!pending.token || !pending.email) throw new Error("Invalid onboarding state.");
           setHasPendingGoogleRegistration(true);
-          setNotice("A Google registration is unfinished. Continue setup from the home page, or sign in below.");
+          setNotice("A Google registration is unfinished. Continue setup to finish creating your account, or sign in below.");
         } catch {
           window.sessionStorage.removeItem(pendingKey);
           setNotice("Google setup expired. Click Continue with Google to start again.");
@@ -179,7 +179,7 @@ export function AuthPortal() {
           fullName: params.get("google_name") || "",
         })
       );
-      router.replace("/");
+      router.replace("/register?source=google");
     }
   }, [router, setSession]);
 
@@ -203,13 +203,16 @@ export function AuthPortal() {
     try {
       const res = await api.login(email.trim(), password);
       if (adminMode && res.user.role !== "ADMIN") {
+        if (res.refresh_token) {
+          api.logout(res.refresh_token).catch(() => {});
+        }
         setError("Access restricted. This account does not have Admin privileges.");
         return;
       }
       window.sessionStorage.removeItem("samadhan_pending_google_registration");
       setHasPendingGoogleRegistration(false);
       setSession(res.access_token, res.user, res.refresh_token);
-      router.push(routeForRole(res.user.role));
+      router.replace(routeForRole(res.user.role));
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Invalid email or password.";
       setError(msg);
@@ -235,7 +238,7 @@ export function AuthPortal() {
       window.sessionStorage.removeItem("samadhan_pending_google_registration");
       setHasPendingGoogleRegistration(false);
       setSession(res.access_token, res.user, res.refresh_token);
-      router.push(routeForRole(res.user.role));
+      router.replace(routeForRole(res.user.role));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not switch account to Citizen.");
     } finally {
@@ -461,7 +464,7 @@ export function AuthPortal() {
                   <div>
                     <span>{notice}</span>
                     {hasPendingGoogleRegistration && (
-                      <Link href="/" className="ml-1 font-semibold text-[#b95c2b] hover:underline">
+                      <Link href="/register?source=google" className="ml-1 font-semibold text-[#b95c2b] hover:underline">
                         Continue setup
                       </Link>
                     )}
@@ -575,7 +578,7 @@ export function AuthPortal() {
 
               <p className="mt-5 text-center text-xs text-[#8a8275]">
                 New here?{" "}
-                <Link href="/" className="font-semibold text-[#b95c2b] hover:underline">
+                <Link href="/register" className="font-semibold text-[#b95c2b] hover:underline">
                   Create an account
                 </Link>
                 {" "}or continue with Google.

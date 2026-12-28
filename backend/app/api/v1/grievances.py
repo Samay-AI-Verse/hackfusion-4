@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
+import time
 import uuid
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import FileResponse
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
@@ -20,6 +23,7 @@ from app.schemas.grievances import (
     CitizenFeedbackRequest,
     CreateGrievanceRequest,
     CreateGrievanceResponse,
+    GenerateSummaryResponse,
     GrievanceDetailResponse,
     GrievanceSummaryItem,
     IntakeDraftResponse,
@@ -32,6 +36,7 @@ from database.schema import Grievance
 from samadhan_ai.contracts import SimilarCaseMatch
 
 router = APIRouter(prefix="/grievances", tags=["Grievances"])
+logger = logging.getLogger(__name__)
 
 
 @router.post("/intake-draft", response_model=IntakeDraftResponse)
@@ -69,7 +74,9 @@ async def create_intake_draft(
         )
 
     safe_mode = "locked" if language_mode == "locked" else "auto"
-    return grievance_service.create_intake_draft(
+    started_at = time.monotonic()
+    response = await run_in_threadpool(
+        grievance_service.create_intake_draft,
         session=db,
         actor=actor,
         settings=settings,
@@ -84,6 +91,12 @@ async def create_intake_draft(
         language_mode=safe_mode,
         draft_id=draft_id,
     )
+    logger.info(
+        "intake_request_timing role=%s duration_ms=%.1f",
+        actor.role,
+        (time.monotonic() - started_at) * 1000,
+    )
+    return response
 
 
 @router.get("/drafts/active", response_model=IntakeDraftResponse | None)
@@ -243,14 +256,33 @@ def get_detail(
     return grievance_service.get_grievance_detail(db, grievance_id, actor, settings)
 
 
+@router.post("/{grievance_id}/generate-summary", response_model=GenerateSummaryResponse)
+async def generate_summary(
+    grievance_id: uuid.UUID,
+    force: bool = Query(default=False),
+    db: Session = Depends(get_db),
+    actor: AuthenticatedUser = Depends(require_roles("DEPARTMENT", "OFFICER", "ADMIN")),
+    settings: BackendSettings = Depends(get_settings),
+) -> GenerateSummaryResponse:
+    return await run_in_threadpool(
+        grievance_service.generate_grievance_ai_summary,
+        db,
+        grievance_id,
+        actor,
+        settings,
+        force,
+    )
+
+
 @router.patch("/{grievance_id}/assign", response_model=GrievanceSummaryItem)
 def assign_grievance(
     grievance_id: uuid.UUID,
     req: AssignGrievanceRequest,
     db: Session = Depends(get_db),
     actor: AuthenticatedUser = Depends(require_roles("OFFICER", "ADMIN")),
+    settings: BackendSettings = Depends(get_settings),
 ) -> GrievanceSummaryItem:
-    return grievance_service.reassign_grievance(db, grievance_id, req, actor)
+    return grievance_service.reassign_grievance(db, grievance_id, req, actor, settings)
 
 
 @router.patch("/{grievance_id}/status", response_model=GrievanceSummaryItem)
@@ -259,8 +291,9 @@ def update_status(
     req: UpdateStatusRequest,
     db: Session = Depends(get_db),
     actor: AuthenticatedUser = Depends(require_roles("OFFICER", "ADMIN")),
+    settings: BackendSettings = Depends(get_settings),
 ) -> GrievanceSummaryItem:
-    return grievance_service.update_grievance_status(db, grievance_id, req, actor)
+    return grievance_service.update_grievance_status(db, grievance_id, req, actor, settings)
 
 
 @router.post("/{grievance_id}/feedback", response_model=GrievanceSummaryItem)
@@ -269,5 +302,6 @@ def submit_feedback(
     req: CitizenFeedbackRequest,
     db: Session = Depends(get_db),
     actor: AuthenticatedUser = Depends(require_roles("CITIZEN", "DEPARTMENT", "OFFICER", "ADMIN")),
+    settings: BackendSettings = Depends(get_settings),
 ) -> GrievanceSummaryItem:
-    return grievance_service.record_citizen_feedback(db, grievance_id, req, actor)
+    return grievance_service.record_citizen_feedback(db, grievance_id, req, actor, settings)

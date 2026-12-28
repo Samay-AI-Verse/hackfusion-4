@@ -8,6 +8,22 @@ interface Props {
   disabled?: boolean;
 }
 
+function pickAudioMimeType(): { mimeType?: string; ext: string } {
+  if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") {
+    return { ext: "webm" };
+  }
+  const candidates: Array<{ mimeType: string; ext: string }> = [
+    { mimeType: "audio/webm;codecs=opus", ext: "webm" },
+    { mimeType: "audio/webm", ext: "webm" },
+    { mimeType: "audio/mp4", ext: "m4a" },
+    { mimeType: "audio/ogg;codecs=opus", ext: "ogg" },
+  ];
+  for (const c of candidates) {
+    if (MediaRecorder.isTypeSupported(c.mimeType)) return c;
+  }
+  return { ext: "webm" };
+}
+
 export function VoiceRecorderButton({ onAudioCaptured, disabled }: Props) {
   const [recording, setRecording] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -29,14 +45,22 @@ export function VoiceRecorderButton({ onAudioCaptured, disabled }: Props) {
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream, { mimeType: "audio/webm" });
+      const chosen = pickAudioMimeType();
+      const recorder = chosen.mimeType
+        ? new MediaRecorder(stream, { mimeType: chosen.mimeType })
+        : new MediaRecorder(stream);
       chunksRef.current = [];
       recorder.ondataavailable = (e) => {
         if (e.data.size > 0) chunksRef.current.push(e.data);
       };
       recorder.onstop = () => {
-        const blob = new Blob(chunksRef.current, { type: "audio/webm" });
+        const blobType = recorder.mimeType || chosen.mimeType || "audio/webm";
+        const blob = new Blob(chunksRef.current, { type: blobType });
         stream.getTracks().forEach((t) => t.stop());
+        if (blob.size === 0) {
+          setError("No audio captured. Please try speaking again.");
+          return;
+        }
         onAudioCaptured(blob);
       };
       recorderRef.current = recorder;

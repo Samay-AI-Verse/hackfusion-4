@@ -2,11 +2,20 @@
 
 Unified REST contract consumed identically by `samadhan-setu/web-dashboard/` and `samadhan-mobile/`.
 
+## Communications & WhatsApp
+- `GET /api/v1/communications/preferences` / `PATCH /api/v1/communications/preferences` — Read or update email/phone grievance notification preferences. The WhatsApp opt-in is completed separately through the verified WhatsApp conversation.
+- `POST /api/v1/communications/whatsapp/link-code` — Authenticated endpoint that returns a five-minute, one-time `LINK <code>` command for the account's registered phone number. Send it from that WhatsApp number to link the contact; codes allow at most five guesses, and requests are limited to one per minute.
+- `GET /api/v1/integrations/whatsapp/webhook` — Meta webhook verification using `WHATSAPP_VERIFY_TOKEN`.
+- `POST /api/v1/integrations/whatsapp/webhook` — Signature-verified Meta inbound event endpoint for consent, complaint drafting/submission, public tracking, opt-out, and secured staff assignment acknowledgement.
+- Outbound email/WhatsApp deliveries are persisted and retried through `notification_deliveries`; WhatsApp provider credentials and approved templates are required for real delivery.
+- WhatsApp complaint/chat endpoints do not bypass backend RBAC, policy gates, or idempotent grievance submission.
+
 ## Authentication & Catalog
 - `POST /api/v1/auth/register` — Register citizen account (email + bcrypt password + preferred language `en|hi|mr`).
 - `GET /api/v1/auth/departments` — Public department ID/name options used by official registration.
 - `POST /api/v1/auth/register-official` — Register a `DEPARTMENT` or `OFFICER` account (name, 10-digit mobile, email, password, department, optional designation/employee ID); creates a locked `PENDING` account.
 - `POST /api/v1/auth/login` — Standard email/password login returning JWT + `UserProfile`.
+- `POST /api/v1/auth/google/mobile` — JSON body: `{"id_token":"<native Google ID token>"}`. Verifies signature, audience, issuer, expiry, and verified email against backend `GOOGLE_CLIENT_ID`, then returns a normal session response. New users become Citizens; a verified email may link an eligible existing account. Admin, pending, and inactive accounts are denied. The mobile client uses the same Web OAuth client ID as Flutter's `GOOGLE_SERVER_CLIENT_ID`; it must never send the Google client secret.
 - `GET /api/v1/auth/google/start`, `GET /api/v1/auth/google/callback` — Start Google OAuth/OpenID Connect and verify Google's callback; configure `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and the exact `GOOGLE_REDIRECT_URI` in the backend environment.
 - `POST /api/v1/auth/google/complete-registration` — Complete a first-time, Google-verified account registration with profile details, password, and optional official designation/employee ID.
 - `GET /api/v1/auth/google/link/status`, `POST /api/v1/auth/google/link/start` — Authenticated non-admin users can inspect/link one Google identity. The callback is bound to the current account and requires Google's verified email to match the account email.

@@ -214,15 +214,11 @@ def test_duplicate_candidates_pause_for_human_without_silent_drops() -> None:
             ),
         )
     )
-    assert out.status == "AWAITING_HUMAN_REVIEW"
+    assert out.status == "ROUTED_AND_WORK_ORDER_CREATED"
     assert len(out.duplicate_candidates) == 1
+    assert "DUPLICATE_CLUSTER_PROPOSED:1" in out.policy_decision.policy_rule_applied
 
-    resumed = engine.resume_triage(
-        thread_id="thread-dup-1",
-        tracking_code="GRV-LIVE-0003",
-        decision=HumanReviewDecision(action="APPROVE", reviewer_id="officer-d012"),
-    )
-    cluster_actions = [a for a in resumed.executed_actions if a.action_type == "PROPOSE_DUPLICATE_CLUSTER"]
+    cluster_actions = [a for a in out.executed_actions if a.action_type == "PROPOSE_DUPLICATE_CLUSTER"]
     assert len(cluster_actions) == 1
     assert cluster_actions[0].details["preserve_individual_tracking"] is True
 
@@ -255,9 +251,9 @@ def test_vector_db_outage_degrades_gracefully_and_idempotency_prevents_duplicate
             ),
         )
     )
-    assert out.status == "AWAITING_HUMAN_REVIEW"
+    assert out.status == "ROUTED_AND_WORK_ORDER_CREATED"
     assert out.similar_cases == []
-    assert "VECTOR_RAG_UNAVAILABLE:HUMAN_VERIFICATION_RECOMMENDED" in out.policy_decision.gate_reasons
+    assert "VECTOR_RAG_UNAVAILABLE:ROUTED_BY_POLICY_MASTER" in out.policy_decision.policy_rule_applied
 
     # Replay action dispatcher with same idempotency key
     r1 = disp.execute_action("g1", "CREATE_MOCK_WORK_ORDER", {"a": 1}, "same-key")

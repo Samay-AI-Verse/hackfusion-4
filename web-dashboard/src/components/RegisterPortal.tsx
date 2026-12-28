@@ -5,10 +5,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
+  Building2,
   CheckCircle2,
   Eye,
   EyeOff,
   Loader2,
+  UserRound,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
@@ -58,14 +60,9 @@ export function RegisterPortal() {
 
     const params = new URLSearchParams(window.location.search);
     const requestedRole = params.get("role");
-    if (requestedRole !== "CITIZEN" && requestedRole !== "DEPARTMENT") {
-      router.replace("/");
-      return;
-    }
-    setRole(requestedRole);
-
     const isGoogleRegistration = params.get("source") === "google";
     setGoogleRegistration(isGoogleRegistration);
+
     if (isGoogleRegistration) {
       try {
         const raw = window.sessionStorage.getItem("samadhan_pending_google_registration");
@@ -82,6 +79,12 @@ export function RegisterPortal() {
       } catch {
         setError("Could not restore your Google registration. Please continue with Google again.");
       }
+    }
+
+    if (requestedRole === "CITIZEN" || requestedRole === "DEPARTMENT") {
+      setRole(requestedRole);
+    } else {
+      setRole(null);
     }
     setRoleReady(true);
   }, [user, loading, router]);
@@ -216,14 +219,119 @@ export function RegisterPortal() {
     );
   }
 
+  const selectRole = (nextRole: RegistrationRole) => {
+    setError(null);
+    setRole(nextRole);
+    const nextUrl = googleRegistration
+      ? `/register?role=${nextRole}&source=google`
+      : `/register?role=${nextRole}`;
+    window.history.replaceState({}, document.title, nextUrl);
+  };
+
+  if (!role) {
+    return (
+      <main className="min-h-dvh bg-[#f3efe8] px-4 py-6 sm:px-6 sm:py-10">
+        <div className="mx-auto max-w-3xl overflow-hidden rounded-[2rem] border border-[#e5ded2] bg-[#faf8f4] shadow-[0_24px_80px_-42px_rgba(45,37,27,0.35)]">
+          <header className="flex items-center justify-between border-b border-[#e9e2d7] px-6 py-4 sm:px-8">
+            <Link href="/login" className="inline-flex items-center gap-2 text-sm font-semibold text-[#5c554b] hover:text-[#b95c2b]">
+              <ArrowLeft className="h-4 w-4" />
+              Back to sign in
+            </Link>
+            {googleRegistration && email && (
+              <span className="truncate rounded-full border border-[#ddd6ca] bg-white px-3 py-1 text-xs font-medium text-[#5c554b]">
+                {email}
+              </span>
+            )}
+          </header>
+
+          <div className="px-6 py-8 sm:px-10 sm:py-10">
+            <p className="text-xs font-semibold uppercase tracking-wider text-[#b95c2b]">
+              {googleRegistration ? "Complete Google Setup" : "Create Account"}
+            </p>
+            <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-[#161614] sm:text-3xl">
+              Choose how you want to continue
+            </h1>
+            <p className="mt-2 text-sm leading-relaxed text-[#786f64]">
+              Select whether you are registering as a Citizen or requesting a Department account.
+            </p>
+
+            {error && (
+              <div role="alert" className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-800">
+                {error}
+              </div>
+            )}
+
+            <div className="mt-6 grid gap-4 sm:grid-cols-2">
+              <button
+                suppressHydrationWarning
+                type="button"
+                onClick={() => selectRole("CITIZEN")}
+                className="group flex flex-col items-start rounded-2xl border border-[#dfd7ca] bg-white p-6 text-left transition hover:border-[#cf6d39] hover:shadow-md"
+              >
+                <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#f9e7dc] text-[#b95c2b] transition group-hover:bg-[#cf6d39] group-hover:text-white">
+                  <UserRound className="h-5 w-5" />
+                </span>
+                <h2 className="mt-4 text-base font-bold text-[#161614]">Citizen Account</h2>
+                <p className="mt-1.5 text-xs leading-relaxed text-[#786f64]">
+                  Submit civic grievances in Marathi, Hindi, Hinglish, or English and track live progress.
+                </p>
+                <span className="mt-4 text-xs font-semibold text-[#b95c2b]">Continue as Citizen →</span>
+              </button>
+
+              <button
+                suppressHydrationWarning
+                type="button"
+                onClick={() => selectRole("DEPARTMENT")}
+                className="group flex flex-col items-start rounded-2xl border border-[#dfd7ca] bg-white p-6 text-left transition hover:border-[#cf6d39] hover:shadow-md"
+              >
+                <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#efebe3] text-[#292524] transition group-hover:bg-[#23211e] group-hover:text-white">
+                  <Building2 className="h-5 w-5" />
+                </span>
+                <h2 className="mt-4 text-base font-bold text-[#161614]">Department Account</h2>
+                <p className="mt-1.5 text-xs leading-relaxed text-[#786f64]">
+                  Request official department access to manage assigned grievances and field officers (requires Admin approval).
+                </p>
+                <span className="mt-4 text-xs font-semibold text-[#292524]">Continue as Department →</span>
+              </button>
+            </div>
+
+            <div className="mt-6 rounded-xl border border-[#e5ded2] bg-[#f6f2eb] px-4 py-3 text-xs leading-relaxed text-[#5c554b]">
+              <strong className="text-[#292524]">Field Officer?</strong> Officer logins are created by your Department Head or Admin.{" "}
+              <Link href="/login" className="font-semibold text-[#b95c2b] hover:underline">
+                Sign in with your email &amp; password
+              </Link>
+              .
+            </div>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
   const departmentRole = role === "DEPARTMENT";
 
   return (
     <main className="h-dvh overflow-y-auto bg-[#f3efe8] px-3 py-3 sm:px-5 sm:py-4 lg:overflow-hidden">
       <div className="mx-auto flex min-h-full max-w-5xl flex-col overflow-hidden rounded-[2rem] border border-[#e5ded2] bg-[#faf8f4] shadow-[0_24px_80px_-42px_rgba(45,37,27,0.35)] lg:h-full lg:min-h-0">
-        <header className="flex shrink-0 items-center gap-3 border-b border-[#e9e2d7] px-5 py-3 sm:px-8">
-          <Link href="/login" className="inline-flex items-center gap-2 text-sm font-semibold text-[#5c554b] hover:text-[#b95c2b]">
+        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-[#e9e2d7] px-5 py-3 sm:px-8">
+          <button
+            suppressHydrationWarning
+            type="button"
+            onClick={() => {
+              setError(null);
+              setRole(null);
+              window.history.replaceState(
+                {},
+                document.title,
+                googleRegistration ? "/register?source=google" : "/register"
+              );
+            }}
+            className="inline-flex items-center gap-2 text-sm font-semibold text-[#5c554b] hover:text-[#b95c2b]"
+          >
             <ArrowLeft className="h-4 w-4" />
+            Change role
+          </button>
+          <Link href="/login" className="text-xs font-semibold text-[#786f64] hover:text-[#b95c2b]">
             Back to sign in
           </Link>
         </header>

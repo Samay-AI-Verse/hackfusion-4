@@ -1,0 +1,80 @@
+# Render Blueprint for SamadhanSetu Backend + AI Core (deployed as ONE service)
+# Note: `ai-core` is installed inside the backend image via `-e /app/ai-core`.
+services:
+  - type: web
+    name: samadhansetu-api
+    runtime: docker
+    plan: standard # 2 GB RAM recommended for torch + Indic SBERT embeddings
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+    branch: develop
+    healthCheckPath: /api/v1/health
+    autoDeploy: true
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: ENABLE_DEMO_AUTH
+        value: "false"
+      - key: ALLOW_REAL_EXTERNAL_DISPATCH
+        value: "false"
+      - key: JWT_ALGORITHM
+        value: HS256
+      - key: ACCESS_TOKEN_EXPIRE_MINUTES
+        value: "480"
+      - key: EMBEDDING_MODEL
+        value: l3cube-pune/indic-sentence-similarity-sbert
+      - key: EMBEDDING_DIM
+        value: "768"
+      - key: GROQ_LLM_MODEL
+        value: openai/gpt-oss-120b
+      - key: GROQ_STT_MODEL
+        value: whisper-large-v3
+      # Set these secret/environment-specific values in the Render Dashboard:
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      # Paste Neon's pooled DATABASE_URL and unpooled DATABASE_URL_UNPOOLED.
+      # SYNC_DATABASE_URL and CHECKPOINTER_DATABASE_URL are auto-derived in app/core/config.py.
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_URL_UNPOOLED
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false # e.g. https://your-app.vercel.app
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_REDIRECT_URI
+        sync: false # https://samadhansetu-api.onrender.com/api/v1/auth/google/callback
+      - key: GOOGLE_FRONTEND_REDIRECT_URI
+        sync: false # https://your-app.vercel.app/login
+      - key: PASSWORD_RESET_FRONTEND_URL
+        sync: false # https://your-app.vercel.app/reset-password
+      - key: LANGFUSE_PUBLIC_KEY
+        sync: false
+      - key: LANGFUSE_SECRET_KEY
+        sync: false
+      - key: LANGFUSE_HOST
+        value: https://cloud.langfuse.com
+      - key: WHATSAPP_VERIFY_TOKEN
+        sync: false
+      - key: WHATSAPP_APP_SECRET
+        sync: false
+      - key: WHATSAPP_ACCESS_TOKEN
+        sync: false
+      - key: WHATSAPP_PHONE_NUMBER_ID
+        sync: false
+      - key: WHATSAPP_GRAPH_API_VERSION
+        value: v23.0
+      - key: WHATSAPP_TEMPLATE_CITIZEN_SUBMITTED
+        sync: false
+      - key: WHATSAPP_TEMPLATE_CITIZEN_STATUS
+        sync: false
+      - key: WHATSAPP_TEMPLATE_STAFF_ASSIGNMENT
+        sync: false
+      - key: WHATSAPP_TEMPLATE_STAFF_STATUS
+        sync: false
+      - key: WHATSAPP_TEMPLATE_LANGUAGE
+        value: en_US

@@ -62,18 +62,196 @@ class LocalMultilingualEncoder:
         """Pre-load embedding weights into memory (safe to call in a background startup thread)."""
         self._ensure_model()
 
-    def encode_one(self, text: str) -> list[float]:
+    def encode_batch(self, texts: list[str]) -> list[list[float]]:
+        if not texts:
+            return []
         model = self._ensure_model()
-        vec = model.encode([text], convert_to_numpy=True, normalize_embeddings=True, show_progress_bar=False)[0]
-        arr = np.asarray(vec, dtype=np.float32)
-        if arr.shape != (self.expected_dim,):
+        vectors = model.encode(
+            texts,
+            convert_to_numpy=True,
+            normalize_embeddings=True,
+            show_progress_bar=False,
+        )
+        arr = np.asarray(vectors, dtype=np.float32)
+        if arr.shape != (len(texts), self.expected_dim):
             raise ValueError(
-                f"Embedding dim mismatch for '{self.model_name}': expected {self.expected_dim}, got {arr.shape}"
+                f"Embedding dim mismatch for '{self.model_name}': expected "
+                f"({len(texts)}, {self.expected_dim}), got {arr.shape}"
             )
-        norm = float(np.linalg.norm(arr))
-        if norm > 0:
-            arr = arr / norm
+        norms = np.linalg.norm(arr, axis=1, keepdims=True)
+        arr = np.divide(arr, norms, out=arr, where=norms > 0)
         return arr.tolist()
+
+    def encode_one(self, text: str) -> list[float]:
+        return self.encode_batch([text])[0]
+
+
+def _normalize_vectors(vectors: list[list[float]], expected_dim: int, model_name: str) -> list[list[float]]:
+    arr = np.asarray(vectors, dtype=np.float32)
+    if arr.shape != (len(vectors), expected_dim):
+        raise ValueError(
+            f"Embedding dim mismatch for '{model_name}': expected "
+            f"({len(vectors)}, {expected_dim}), got {arr.shape}"
+        )
+    norms = np.linalg.norm(arr, axis=1, keepdims=True)
+    arr = np.divide(arr, norms, out=arr, where=norms > 0)
+    return arr.tolist()
+
+
+class GeminiEmbeddingEncoder:
+    """Zero-RAM API encoder via Google Gemini Embedding API (supports outputDimensionality=768)."""
+
+    def __init__(
+        self,
+        api_key: str,
+        model_name: str = "gemini-embedding-001",
+        expected_dim: int = 768,
+        timeout_seconds: float = 20.0,
+    ) -> None:
+        self.api_key = api_key.strip()
+        self.model_name = model_name or "gemini-embedding-001"
+        self.expected_dim = expected_dim
+        self.timeout_seconds = timeout_seconds
+
+    def warmup(self) -> None:
+        return None
+
+    def encode_batch(self, texts: list[str]) -> list[list[float]]:
+        if not texts:
+            return []
+        if not self.api_key:
+            raise RuntimeError("GEMINI_API_KEY is not configured for gemini embedding provider.")
+        import json
+        import urllib.request
+
+        endpoint = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{self.model_name}:batchEmbedContents?key={self.api_key}"
+        )
+        payload = {
+            "requests": [
+                {
+                    "model": f"models/{self.model_name}",
+                    "content": {"parts": [{"text": t}]},
+                    "outputDimensionality": self.expected_dim,
+                }
+                for t in texts
+            ]
+        }
+        req = urllib.request.Request(
+            endpoint,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=self.timeout_seconds) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+        vectors = [item["values"] for item in body.get("embeddings", [])]
+        return _normalize_vectors(vectors, self.expected_dim, self.model_name)
+
+    def encode_one(self, text: str) -> list[float]:
+        return self.encode_batch([text])[0]
+
+
+class HuggingFaceEmbeddingEncoder:
+    """Zero-RAM API encoder via Hugging Face Inference Router (supports open-source Indic SBERT)."""
+
+    def __init__(
+        self,
+        api_token: str,
+        model_name: str = "l3cube-pune/indic-sentence-similarity-sbert",
+        expected_dim: int = 768,
+        timeout_seconds: float = 30.0,
+    ) -> None:
+        self.api_token = api_token.strip()
+        self.model_name = model_name
+        self.expected_dim = expected_dim
+        self.timeout_seconds = timeout_seconds
+
+    def warmup(self) -> None:
+        return None
+
+    def encode_batch(self, texts: list[str]) -> list[list[float]]:
+        if not texts:
+            return []
+        if not self.api_token:
+            raise RuntimeError("HF_TOKEN is not configured for huggingface embedding provider.")
+        import json
+        import urllib.request
+
+        endpoint = f"https://router.huggingface.co/hf-inference/models/{self.model_name}/pipeline/feature-extraction"
+        req = urllib.request.Request(
+            endpoint,
+            data=json.dumps({"inputs": texts, "options": {"wait_for_model": True}}).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {self.api_token}",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=self.timeout_seconds) as resp:
+            raw = json.loads(resp.read().decode("utf-8"))
+        # Mean-pool token vectors if API returns 3D tensor
+        vectors: list[list[float]] = []
+        for item in raw:
+            if item and isinstance(item[0], list):
+                pooled = np.mean(np.asarray(item, dtype=np.float32), axis=0).tolist()
+                vectors.append(pooled)
+            else:
+                vectors.append(item)
+        return _normalize_vectors(vectors, self.expected_dim, self.model_name)
+
+    def encode_one(self, text: str) -> list[float]:
+        return self.encode_batch([text])[0]
+
+
+class DisabledEmbeddingEncoder:
+    """Safe no-op encoder for ultra-low-RAM deployments without embedding API keys."""
+
+    def __init__(self, expected_dim: int = 768) -> None:
+        self.model_name = "disabled"
+        self.expected_dim = expected_dim
+
+    def warmup(self) -> None:
+        return None
+
+    def encode_batch(self, texts: list[str]) -> list[list[float]]:
+        raise RuntimeError("Embeddings disabled on low-RAM runtime (set EMBEDDING_PROVIDER=gemini or huggingface).")
+
+    def encode_one(self, text: str) -> list[float]:
+        raise RuntimeError("Embeddings disabled on low-RAM runtime (set EMBEDDING_PROVIDER=gemini or huggingface).")
+
+
+def build_encoder(settings: AICoreSettings) -> TextEncoderPort:
+    provider = (settings.embedding_provider or "local").strip().lower()
+    if provider == "gemini" and settings.gemini_api_key:
+        return GeminiEmbeddingEncoder(
+            api_key=settings.gemini_api_key,
+            model_name=(
+                settings.embedding_model
+                if "gemini" in (settings.embedding_model or "").lower()
+                else "gemini-embedding-001"
+            ),
+            expected_dim=settings.embedding_dim,
+        )
+    if provider in ("huggingface", "hf") and settings.hf_token:
+        return HuggingFaceEmbeddingEncoder(
+            api_token=settings.hf_token,
+            model_name=settings.embedding_model,
+            expected_dim=settings.embedding_dim,
+        )
+    if provider == "disabled":
+        return DisabledEmbeddingEncoder(expected_dim=settings.embedding_dim)
+    if provider in ("gemini", "huggingface", "hf"):
+        logger.warning(
+            "EMBEDDING_PROVIDER='%s' requested but API key missing; disabling embeddings to avoid OOM.",
+            provider,
+        )
+        return DisabledEmbeddingEncoder(expected_dim=settings.embedding_dim)
+    return LocalMultilingualEncoder(
+        model_name=settings.embedding_model,
+        expected_dim=settings.embedding_dim,
+    )
 
 
 @dataclass

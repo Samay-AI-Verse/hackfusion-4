@@ -15,9 +15,12 @@ from app.core.database import get_db
 from app.core.security import AuthenticatedUser, get_current_user, require_roles
 from app.schemas.auth import (
     AccessDecisionRequest,
+    CreateOfficerRequest,
     DemoLoginRequest,
     DepartmentOption,
     GoogleLinkStatusResponse,
+    GoogleMobileSignInRequest,
+    GoogleMobileStartResponse,
     LoginRequest,
     OfficialAccountItem,
     OfficerRosterItem,
@@ -82,28 +85,45 @@ def decide_department_request(
 
 @router.get("/officer-requests", response_model=list[OfficialAccountItem])
 def officer_requests(
+    department_id: str | None = None,
     db: Session = Depends(get_db),
-    department: AuthenticatedUser = Depends(require_roles("DEPARTMENT")),
+    actor: AuthenticatedUser = Depends(require_roles("DEPARTMENT", "ADMIN")),
 ) -> list[OfficialAccountItem]:
-    if department.department_id is None:
+    if actor.role == "ADMIN":
+        clean_dept = department_id.strip().upper() if department_id else None
+        return auth_service.list_pending_officers(db, clean_dept)
+    if actor.department_id is None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Department access is not configured.",
         )
-    return auth_service.list_pending_officers(db, department.department_id)
+    return auth_service.list_pending_officers(db, actor.department_id)
 
 
 @router.get("/officers", response_model=list[OfficerRosterItem])
 def department_officers(
+    department_id: str | None = None,
     db: Session = Depends(get_db),
-    department: AuthenticatedUser = Depends(require_roles("DEPARTMENT")),
+    actor: AuthenticatedUser = Depends(require_roles("DEPARTMENT", "ADMIN")),
 ) -> list[OfficerRosterItem]:
-    if department.department_id is None:
+    if actor.role == "ADMIN":
+        clean_dept = department_id.strip().upper() if department_id else None
+        return auth_service.list_department_officers(db, clean_dept)
+    if actor.department_id is None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Department access is not configured.",
         )
-    return auth_service.list_department_officers(db, department.department_id)
+    return auth_service.list_department_officers(db, actor.department_id)
+
+
+@router.post("/officers", response_model=OfficerRosterItem, status_code=201)
+def create_officer(
+    req: CreateOfficerRequest,
+    db: Session = Depends(get_db),
+    actor: AuthenticatedUser = Depends(require_roles("DEPARTMENT", "ADMIN")),
+) -> OfficerRosterItem:
+    return auth_service.create_approved_officer(db, req, actor)
 
 
 @router.patch("/officer-requests/{account_id}", response_model=OfficialAccountItem)
@@ -111,9 +131,9 @@ def decide_officer_request(
     account_id: uuid.UUID,
     req: AccessDecisionRequest,
     db: Session = Depends(get_db),
-    department: AuthenticatedUser = Depends(require_roles("DEPARTMENT")),
+    actor: AuthenticatedUser = Depends(require_roles("DEPARTMENT", "ADMIN")),
 ) -> OfficialAccountItem:
-    return auth_service.decide_officer_account(db, account_id, req, department)
+    return auth_service.decide_officer_account(db, account_id, req, actor)
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -186,6 +206,8 @@ def me(
         preferred_language=user.preferred_language,
         account_status=user.account_status,  # type: ignore[arg-type]
         gender=db_user.gender if db_user else None,
+        phone_number=db_user.phone_number if db_user else None,
+        email_notifications_enabled=db_user.email_notifications_enabled if db_user else False,
     )
 
 
@@ -207,6 +229,24 @@ def google_start(
     start, state, nonce = google_auth_service.build_google_auth_start(settings)
     google_auth_service.store_oauth_state(db, state, nonce, settings)
     return start
+
+
+@router.post("/google/mobile", response_model=TokenResponse)
+async def google_mobile_sign_in(
+    req: GoogleMobileSignInRequest,
+    db: Session = Depends(get_db),
+    settings: BackendSettings = Depends(get_settings),
+) -> TokenResponse:
+    return await google_auth_service.authenticate_google_mobile(db, req.id_token, settings)
+
+
+@router.post("/google/mobile-start", response_model=GoogleMobileStartResponse)
+async def google_mobile_start(
+    req: GoogleMobileSignInRequest,
+    db: Session = Depends(get_db),
+    settings: BackendSettings = Depends(get_settings),
+) -> GoogleMobileStartResponse:
+    return await google_auth_service.start_google_mobile(db, req.id_token, settings)
 
 
 @router.get("/google/link/status", response_model=GoogleLinkStatusResponse)

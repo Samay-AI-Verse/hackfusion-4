@@ -25,9 +25,12 @@ class AICoreSettings(BaseSettings):
     llm_max_retries: int = 2
     llm_timeout_seconds: float = 25.0
 
-    # Local Multilingual Embeddings (Groq does not host text embedding models)
+    # Multilingual Embeddings: "local" (Indic SBERT), "gemini" (free API, 768-dim), "huggingface" (HF Inference API), or "disabled"
+    embedding_provider: str = "local"
     embedding_model: str = "l3cube-pune/indic-sentence-similarity-sbert"
     embedding_dim: int = 768
+    gemini_api_key: str = ""
+    hf_token: str = ""
 
     # Configurable, uncalibrated initial evaluation thresholds (tuned during Day 4 eval)
     ai_confidence_threshold: float = 0.80

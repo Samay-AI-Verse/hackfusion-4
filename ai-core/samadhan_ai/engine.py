@@ -25,6 +25,7 @@ from samadhan_ai.contracts import (
 from samadhan_ai.graph.workflow import build_triage_graph
 from samadhan_ai.nodes.intake_node import IntakeAgent
 from samadhan_ai.nodes.intel_node import IntelligenceRunner
+from samadhan_ai.nodes.summary_node import generate_executive_case_summary
 from samadhan_ai.observability.langfuse_setup import LangfuseManager
 from samadhan_ai.observability.pii_redactor import sanitize_trace_metadata
 from samadhan_ai.policy.policy_gate import PolicyGate
@@ -47,6 +48,7 @@ class SamadhanAIEngine:
         encoder: TextEncoderPort | None = None,
         checkpointer: Any | None = None,
         category_search_port: Any | None = None,
+        langfuse: LangfuseManager | None = None,
     ) -> None:
         self.settings = settings
         self.catalog_port = catalog_port
@@ -54,7 +56,7 @@ class SamadhanAIEngine:
         self.vector_port = vector_port
         self.dispatcher_port = dispatcher_port
 
-        self.langfuse = LangfuseManager(settings)
+        self.langfuse = langfuse if langfuse is not None else LangfuseManager(settings)
         self.retriever = GrievanceRetriever(vector_port=vector_port, settings=settings, encoder=encoder)
         self.category_classifier = SemanticCategoryClassifier(
             encoder=self.retriever.encoder,
@@ -101,6 +103,34 @@ class SamadhanAIEngine:
                 departments=departments,
             )
         return self.intake_agent.extract_draft(draft_input=draft_input, categories=categories)
+
+    def generate_case_summary(
+        self,
+        *,
+        complaint_text: str,
+        normalized_text_en: str | None = None,
+        current_summary: str | None = None,
+        taluka: str = "",
+        locality: str = "",
+        department_name: str = "",
+        category_name: str = "",
+        priority: str = "MEDIUM",
+        status: str = "",
+        identity_hiding: bool = False,
+    ) -> tuple[str, str]:
+        return generate_executive_case_summary(
+            self.settings,
+            complaint_text=complaint_text,
+            normalized_text_en=normalized_text_en,
+            current_summary=current_summary,
+            taluka=taluka,
+            locality=locality,
+            department_name=department_name,
+            category_name=category_name,
+            priority=priority,
+            status=status,
+            identity_hiding=identity_hiding,
+        )
 
     def _build_run_config(self, thread_id: str, tracking_code: str, sensitive: bool = False) -> tuple[dict[str, Any], Any | None]:
         handler = self.langfuse.create_callback_handler()

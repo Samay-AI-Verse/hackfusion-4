@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import BackendSettings
 from app.repositories.ai_ports import (
+    PgCategorySearchPort,
     PgVectorSearchPort,
     SqlAlchemyActionDispatcherPort,
     SqlAlchemyCategoryCatalogPort,
@@ -18,13 +19,22 @@ from app.repositories.ai_ports import (
 )
 from samadhan_ai.config import AICoreSettings
 from samadhan_ai.engine import SamadhanAIEngine
-from samadhan_ai.rag.retriever import LocalMultilingualEncoder, TextEncoderPort
+from samadhan_ai.observability.langfuse_setup import LangfuseManager
+from samadhan_ai.rag.retriever import TextEncoderPort, build_encoder
 
 logger = logging.getLogger(__name__)
 
 _shared_memory_checkpointer = MemorySaver()
 _shared_postgres_checkpointer: Any = None
 _shared_encoder: TextEncoderPort | None = None
+_shared_langfuse: LangfuseManager | None = None
+
+
+def get_shared_langfuse(settings: BackendSettings) -> LangfuseManager:
+    global _shared_langfuse
+    if _shared_langfuse is None:
+        _shared_langfuse = LangfuseManager(to_ai_settings(settings))
+    return _shared_langfuse
 
 
 def set_shared_encoder_for_tests(encoder: TextEncoderPort | None) -> None:
@@ -35,10 +45,7 @@ def set_shared_encoder_for_tests(encoder: TextEncoderPort | None) -> None:
 def get_shared_encoder(settings: BackendSettings) -> TextEncoderPort:
     global _shared_encoder
     if _shared_encoder is None:
-        _shared_encoder = LocalMultilingualEncoder(
-            model_name=settings.embedding_model,
-            expected_dim=settings.embedding_dim,
-        )
+        _shared_encoder = build_encoder(to_ai_settings(settings))
     return _shared_encoder
 
 
@@ -77,8 +84,11 @@ def to_ai_settings(settings: BackendSettings) -> AICoreSettings:
         groq_api_key=settings.groq_api_key,
         groq_llm_model=settings.groq_llm_model,
         groq_stt_model=settings.groq_stt_model,
+        embedding_provider=settings.embedding_provider,
         embedding_model=settings.embedding_model,
         embedding_dim=settings.embedding_dim,
+        gemini_api_key=settings.gemini_api_key,
+        hf_token=settings.hf_token,
         ai_confidence_threshold=settings.ai_confidence_threshold,
         rag_min_similarity=settings.rag_min_similarity,
         duplicate_similarity_threshold=settings.duplicate_similarity_threshold,
@@ -101,5 +111,7 @@ def build_ai_engine(session: Session, settings: BackendSettings) -> SamadhanAIEn
             session, allow_real_external_dispatch=settings.allow_real_external_dispatch
         ),
         encoder=get_shared_encoder(settings),
+        category_search_port=PgCategorySearchPort(session, commit_on_upsert=False),
         checkpointer=get_checkpointer(settings),
+        langfuse=get_shared_langfuse(settings),
     )
