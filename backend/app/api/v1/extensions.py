@@ -16,6 +16,7 @@ from app.core.security import AuthenticatedUser, require_roles
 from app.services import (
     escalation_service,
     evidence_verify_service,
+    grievance_service,
     policy_engine_service,
     security_guard_service,
     storage_service,
@@ -528,6 +529,7 @@ def get_identity_reveal_status(
     grv = db.get(Grievance, grievance_id)
     if grv is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grievance not found.")
+    grievance_service._assert_can_view_grievance(grv, actor, db)
     return _serialize_identity_state(db, grv, actor, _latest_identity_approval(db, grievance_id))
 
 
@@ -541,6 +543,7 @@ def request_identity_reveal(
     grv = db.get(Grievance, grievance_id)
     if grv is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grievance not found.")
+    grievance_service._assert_can_view_grievance(grv, actor, db)
 
     latest = _latest_identity_approval(db, grievance_id)
     if latest is not None and latest.status in {"PENDING", "APPROVED"}:
@@ -598,6 +601,7 @@ def approve_identity_reveal(
     grv = db.get(Grievance, grievance_id)
     if grv is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grievance not found.")
+    grievance_service._assert_can_view_grievance(grv, actor, db)
 
     approval = _latest_identity_approval(db, grievance_id)
     if approval is None or approval.status != "PENDING":
@@ -660,6 +664,7 @@ def revoke_identity_reveal(
     grv = db.get(Grievance, grievance_id)
     if grv is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grievance not found.")
+    grievance_service._assert_can_view_grievance(grv, actor, db)
 
     approval = _latest_identity_approval(db, grievance_id)
     if approval is not None and approval.status in {"PENDING", "APPROVED"}:
