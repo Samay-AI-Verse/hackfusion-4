@@ -25,6 +25,7 @@ import { useAuth } from "@/lib/auth-context";
 import { AdminShell } from "@/components/AdminShell";
 import { AiCaseSummaryCard } from "@/components/AiCaseSummaryCard";
 import { AttachmentGallery } from "@/components/AttachmentGallery";
+import { IdentityRevealCard } from "@/components/IdentityRevealCard";
 import { PolicyGateBadge, PriorityBadge, StatusBadge } from "@/components/Badges";
 import {
   formatReasoningSummary,
@@ -955,19 +956,10 @@ function AllComplaintsContent() {
 
                     {/* Reporter, Location & Assignment */}
                     <section className="grid grid-cols-2 gap-3 rounded-xl border border-[#edf1f7] p-4">
-                      <div className="col-span-2 flex items-center justify-between gap-2 border-b border-[#eef2f7] pb-2.5">
-                        <div>
-                          <p className="text-[10px] text-[#6e7682]">Reported By</p>
-                          <p className="mt-0.5 font-semibold text-[#14161a]">
-                            {g.citizen_display_name || "Citizen"}
-                          </p>
-                        </div>
-                        {g.identity_hiding && (
-                          <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700">
-                            Protected
-                          </span>
-                        )}
-                      </div>
+                      <IdentityRevealCard
+                        grievanceId={g.id}
+                        fallbackDisplayName={g.citizen_display_name || `Anonymous Citizen (${g.tracking_code})`}
+                      />
                       <div>
                         <p className="text-[10px] text-[#6e7682]">Area / Taluka</p>
                         <p className="mt-0.5 font-semibold text-[#14161a]">{g.broad_location_taluka}</p>

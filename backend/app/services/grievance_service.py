@@ -77,13 +77,28 @@ from samadhan_ai.contracts import (
 logger = logging.getLogger(__name__)
 
 
-def _mask_citizen_name(grv: Grievance, user_name: str | None) -> str:
+def _mask_citizen_name(
+    grv: Grievance,
+    user_name: str | None,
+    *,
+    is_owner: bool = False,
+    revealed: bool = False,
+) -> str:
+    """Privacy-by-default: NEVER expose real citizen name unless owner or dual-authority reveal approved."""
+    if is_owner or revealed:
+        return user_name or "District Citizen"
     if grv.identity_hiding:
         return f"Protected Reporter ({grv.tracking_code})"
-    return user_name or "District Citizen"
+    return f"Anonymous Citizen ({grv.tracking_code})"
 
 
-def _to_summary(grv: Grievance, citizen_name: str | None = None) -> GrievanceSummaryItem:
+def _to_summary(
+    grv: Grievance,
+    citizen_name: str | None = None,
+    *,
+    is_owner: bool = False,
+    revealed: bool = False,
+) -> GrievanceSummaryItem:
     return GrievanceSummaryItem(
         id=grv.id,
         tracking_code=grv.tracking_code,
@@ -103,7 +118,7 @@ def _to_summary(grv: Grievance, citizen_name: str | None = None) -> GrievanceSum
         ai_summary=grv.ai_summary,
         sentiment=grv.sentiment,
         policy_gate_reason=grv.policy_gate_reason,
-        citizen_display_name=_mask_citizen_name(grv, citizen_name),
+        citizen_display_name=_mask_citizen_name(grv, citizen_name, is_owner=is_owner, revealed=revealed),
         data_origin=grv.data_origin,
         created_at=grv.created_at,
     )
@@ -1231,7 +1246,10 @@ def list_grievances(
 
     stmt = stmt.order_by(desc(Grievance.created_at)).offset(offset).limit(limit)
     rows = session.execute(stmt).all()
-    return [_to_summary(grv, full_name) for grv, full_name in rows]
+    return [
+        _to_summary(grv, full_name, is_owner=(grv.citizen_id == actor.id), revealed=False)
+        for grv, full_name in rows
+    ]
 
 
 def get_grievance_detail(
@@ -1248,9 +1266,27 @@ def get_grievance_detail(
     citizen = session.get(User, grv.citizen_id) if grv.citizen_id else None
     pending_app = session.scalar(
         select(HumanApproval)
-        .where(HumanApproval.grievance_id == grv.id, HumanApproval.status == "PENDING")
+        .where(
+            HumanApproval.grievance_id == grv.id,
+            HumanApproval.status == "PENDING",
+            HumanApproval.reason_code != "IDENTITY_REVEAL",
+        )
         .order_by(desc(HumanApproval.created_at))
     )
+    reveal_app = session.scalar(
+        select(HumanApproval)
+        .where(
+            HumanApproval.grievance_id == grv.id,
+            HumanApproval.reason_code == "IDENTITY_REVEAL",
+            HumanApproval.status == "APPROVED",
+        )
+        .order_by(desc(HumanApproval.decided_at))
+    )
+    identity_revealed = False
+    if reveal_app is not None:
+        approvals_list = (reveal_app.gate_payload or {}).get("approvals") or []
+        unique_approvers = {str(a.get("user_id")) for a in approvals_list if a.get("user_id")}
+        identity_revealed = len(unique_approvers) >= 2
     work_orders = session.scalars(
         select(WorkOrder).where(WorkOrder.grievance_id == grv.id).order_by(desc(WorkOrder.created_at))
     ).all()
@@ -1341,7 +1377,12 @@ def get_grievance_detail(
     )
 
     return GrievanceDetailResponse(
-        grievance=_to_summary(grv, citizen.full_name if citizen else None),
+        grievance=_to_summary(
+            grv,
+            citizen.full_name if citizen else None,
+            is_owner=(grv.citizen_id == actor.id),
+            revealed=identity_revealed,
+        ),
         complaint_text=grv.complaint_text,
         normalized_text_en=grv.normalized_text_en,
         detected_language=grv.detected_language,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
@@ -21,7 +22,7 @@ from app.services import (
     workflow_dag_service,
 )
 from app.services.policy_engine_service import PolicyValidationError
-from database.schema import Grievance
+from database.schema import AuditLog, Grievance, HumanApproval, User
 
 router = APIRouter(prefix="/extensions", tags=["HackFusion 4.0 Extensions"])
 
@@ -69,6 +70,14 @@ class OfflineSubmitRequest(BaseModel):
     category_id: str = "C001"
     taluka: str = "Nanded"
     locality: str = "Station Road"
+
+
+class IdentityRevealRequest(BaseModel):
+    reason: str = Field(min_length=8, max_length=500)
+
+
+class IdentityRevealApproveRequest(BaseModel):
+    note: str = Field(default="Verified need-to-know justification.", max_length=500)
 
 
 # ---------------------------------------------------------------------------
@@ -429,6 +438,247 @@ def escalate_timeline(
         return escalation_service.get_escalation_timeline(db, grievance_id)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Dual-Authority Break-Glass Identity Reveal (2 Distinct Authorities Required)
+# ---------------------------------------------------------------------------
+
+REQUIRED_REVEAL_APPROVALS = 2
+
+
+def _serialize_identity_state(
+    db: Session,
+    grv: Grievance,
+    actor: AuthenticatedUser,
+    approval: HumanApproval | None,
+) -> dict[str, Any]:
+    masked_label = (
+        f"Protected Reporter ({grv.tracking_code})"
+        if grv.identity_hiding
+        else f"Anonymous Citizen ({grv.tracking_code})"
+    )
+    if approval is None:
+        return {
+            "grievance_id": str(grv.id),
+            "tracking_code": grv.tracking_code,
+            "is_masked": True,
+            "display_name": masked_label,
+            "status": "HIDDEN",
+            "approvals_count": 0,
+            "required_approvals": REQUIRED_REVEAL_APPROVALS,
+            "approvals": [],
+            "reason": None,
+            "can_request": True,
+            "can_approve": False,
+            "revealed_identity": None,
+        }
+
+    payload = dict(approval.gate_payload or {})
+    approvals: list[dict[str, Any]] = list(payload.get("approvals") or [])
+    unique_ids = {str(a.get("user_id")) for a in approvals if a.get("user_id")}
+    already_approved = str(actor.id) in unique_ids
+    is_unlocked = approval.status == "APPROVED" and len(unique_ids) >= REQUIRED_REVEAL_APPROVALS
+
+    revealed_identity: dict[str, Any] | None = None
+    display_name = masked_label
+    if is_unlocked and grv.citizen_id:
+        citizen = db.get(User, grv.citizen_id)
+        if citizen is not None:
+            display_name = citizen.full_name or masked_label
+            revealed_identity = {
+                "full_name": citizen.full_name,
+                "email": citizen.email,
+                "phone_number": citizen.phone_number,
+            }
+
+    return {
+        "grievance_id": str(grv.id),
+        "tracking_code": grv.tracking_code,
+        "is_masked": not is_unlocked,
+        "display_name": display_name,
+        "status": approval.status,
+        "approvals_count": len(unique_ids),
+        "required_approvals": REQUIRED_REVEAL_APPROVALS,
+        "approvals": approvals,
+        "reason": payload.get("reason"),
+        "can_request": approval.status in {"REJECTED", "REVOKED"},
+        "can_approve": approval.status == "PENDING" and not already_approved,
+        "revealed_identity": revealed_identity,
+    }
+
+
+def _latest_identity_approval(db: Session, grievance_id: uuid.UUID) -> HumanApproval | None:
+    return db.scalar(
+        select(HumanApproval)
+        .where(
+            HumanApproval.grievance_id == grievance_id,
+            HumanApproval.reason_code == "IDENTITY_REVEAL",
+        )
+        .order_by(desc(HumanApproval.created_at))
+    )
+
+
+@router.get("/identity/{grievance_id}")
+def get_identity_reveal_status(
+    grievance_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    actor: AuthenticatedUser = Depends(require_roles("OFFICER", "DEPARTMENT", "ADMIN")),
+) -> dict[str, Any]:
+    grv = db.get(Grievance, grievance_id)
+    if grv is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grievance not found.")
+    return _serialize_identity_state(db, grv, actor, _latest_identity_approval(db, grievance_id))
+
+
+@router.post("/identity/{grievance_id}/request")
+def request_identity_reveal(
+    grievance_id: uuid.UUID,
+    req: IdentityRevealRequest,
+    db: Session = Depends(get_db),
+    actor: AuthenticatedUser = Depends(require_roles("OFFICER", "DEPARTMENT", "ADMIN")),
+) -> dict[str, Any]:
+    grv = db.get(Grievance, grievance_id)
+    if grv is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grievance not found.")
+
+    latest = _latest_identity_approval(db, grievance_id)
+    if latest is not None and latest.status in {"PENDING", "APPROVED"}:
+        return _serialize_identity_state(db, grv, actor, latest)
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    reason = req.reason.strip()
+    approval = HumanApproval(
+        grievance_id=grv.id,
+        thread_id=f"identity-reveal:{grv.id}",
+        reason_code="IDENTITY_REVEAL",
+        status="PENDING",
+        reviewer_id=actor.id,
+        reviewer_notes=reason,
+        gate_payload={
+            "required_approvals": REQUIRED_REVEAL_APPROVALS,
+            "reason": reason,
+            "approvals": [
+                {
+                    "user_id": str(actor.id),
+                    "email": actor.email,
+                    "full_name": actor.full_name,
+                    "role": actor.role,
+                    "department_id": actor.department_id,
+                    "note": reason,
+                    "at": now_iso,
+                }
+            ],
+        },
+    )
+    db.add(approval)
+    db.add(
+        AuditLog(
+            grievance_id=grv.id,
+            actor="HUMAN_OFFICER",
+            actor_user_id=actor.id,
+            action_type="IDENTITY_REVEAL_REQUESTED",
+            policy_rule="DUAL_AUTHORITY_BREAK_GLASS_1_OF_2",
+            affected_record=grv.tracking_code,
+            reasoning_summary=f"Authority 1/2 ({actor.role} {actor.email}) requested identity reveal. Reason: {reason}. Identity remains HIDDEN.",
+        )
+    )
+    db.commit()
+    db.refresh(approval)
+    return _serialize_identity_state(db, grv, actor, approval)
+
+
+@router.post("/identity/{grievance_id}/approve")
+def approve_identity_reveal(
+    grievance_id: uuid.UUID,
+    req: IdentityRevealApproveRequest,
+    db: Session = Depends(get_db),
+    actor: AuthenticatedUser = Depends(require_roles("OFFICER", "DEPARTMENT", "ADMIN")),
+) -> dict[str, Any]:
+    grv = db.get(Grievance, grievance_id)
+    if grv is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grievance not found.")
+
+    approval = _latest_identity_approval(db, grievance_id)
+    if approval is None or approval.status != "PENDING":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No pending identity reveal request found. Submit a reveal request first.",
+        )
+
+    payload = dict(approval.gate_payload or {})
+    approvals: list[dict[str, Any]] = list(payload.get("approvals") or [])
+    unique_ids = {str(a.get("user_id")) for a in approvals if a.get("user_id")}
+    if str(actor.id) in unique_ids:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Self-approval blocked: a DIFFERENT second authority must approve this identity reveal.",
+        )
+
+    now_dt = datetime.now(timezone.utc)
+    approvals.append(
+        {
+            "user_id": str(actor.id),
+            "email": actor.email,
+            "full_name": actor.full_name,
+            "role": actor.role,
+            "department_id": actor.department_id,
+            "note": req.note.strip() or "Approved.",
+            "at": now_dt.isoformat(),
+        }
+    )
+    payload["approvals"] = approvals
+    approval.gate_payload = payload
+    approval.reviewer_id = actor.id
+    approval.reviewer_notes = req.note.strip()
+    if len({str(a.get("user_id")) for a in approvals if a.get("user_id")}) >= REQUIRED_REVEAL_APPROVALS:
+        approval.status = "APPROVED"
+        approval.decided_at = now_dt
+
+    db.add(
+        AuditLog(
+            grievance_id=grv.id,
+            actor="HUMAN_OFFICER",
+            actor_user_id=actor.id,
+            action_type="IDENTITY_REVEAL_APPROVED",
+            policy_rule="DUAL_AUTHORITY_BREAK_GLASS_2_OF_2",
+            affected_record=grv.tracking_code,
+            reasoning_summary=f"Authority 2/2 ({actor.role} {actor.email}) approved dual-authority identity reveal. Real citizen identity unlocked and logged.",
+        )
+    )
+    db.commit()
+    db.refresh(approval)
+    return _serialize_identity_state(db, grv, actor, approval)
+
+
+@router.post("/identity/{grievance_id}/revoke")
+def revoke_identity_reveal(
+    grievance_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    actor: AuthenticatedUser = Depends(require_roles("OFFICER", "DEPARTMENT", "ADMIN")),
+) -> dict[str, Any]:
+    grv = db.get(Grievance, grievance_id)
+    if grv is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grievance not found.")
+
+    approval = _latest_identity_approval(db, grievance_id)
+    if approval is not None and approval.status in {"PENDING", "APPROVED"}:
+        approval.status = "REJECTED"
+        approval.decided_at = datetime.now(timezone.utc)
+        db.add(
+            AuditLog(
+                grievance_id=grv.id,
+                actor="HUMAN_OFFICER",
+                actor_user_id=actor.id,
+                action_type="IDENTITY_REVEAL_REVOKED",
+                policy_rule="DUAL_AUTHORITY_BREAK_GLASS_REMASK",
+                affected_record=grv.tracking_code,
+                reasoning_summary=f"{actor.role} ({actor.email}) revoked/re-masked citizen identity.",
+            )
+        )
+        db.commit()
+        db.refresh(approval)
+    return _serialize_identity_state(db, grv, actor, approval)
 
 
 # Helper for UI selector
