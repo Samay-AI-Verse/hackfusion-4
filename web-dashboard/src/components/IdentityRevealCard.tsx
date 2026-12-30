@@ -78,7 +78,7 @@ export function IdentityRevealCard({
     mutationFn: () =>
       extFetch<IdentityState>(`/identity/${grievanceId}/approve`, {
         method: "POST",
-        body: JSON.stringify({ note: "Second authority verified & approved break-glass reveal." }),
+        body: JSON.stringify({ note: "Authority verified & approved break-glass identity reveal." }),
       }),
     onSuccess: (data) => {
       qc.setQueryData(["identity-reveal", grievanceId], data);
@@ -131,7 +131,7 @@ export function IdentityRevealCard({
         >
           {isUnlocked ? (
             <>
-              <ShieldCheck className="h-3 w-3" /> Revealed (2/2)
+              <ShieldCheck className="h-3 w-3" /> Revealed ({state?.approvals_count || 3}/{state?.required_approvals || 3})
             </>
           ) : state?.status === "PENDING" ? (
             <>
@@ -139,7 +139,7 @@ export function IdentityRevealCard({
             </>
           ) : (
             <>
-              <EyeOff className="h-3 w-3" /> Anonymous (0/2)
+              <EyeOff className="h-3 w-3" /> Anonymous (0/3)
             </>
           )}
         </span>
@@ -177,7 +177,7 @@ export function IdentityRevealCard({
             onClick={() => setShowForm(true)}
             className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
           >
-            Request Identity Reveal (2 Approvals)
+            Request Identity Reveal (3 Approvals)
           </button>
         )}
 
@@ -188,13 +188,15 @@ export function IdentityRevealCard({
             onClick={() => approveMut.mutate()}
             className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
           >
-            {approveMut.isPending ? "Approving..." : "Approve Reveal (2/2)"}
+            {approveMut.isPending
+              ? "Approving..."
+              : `Approve Reveal (${state.approvals_count + 1}/${state.required_approvals})`}
           </button>
         )}
 
         {state?.status === "PENDING" && !state.can_approve && (
           <span className="inline-flex items-center rounded-lg bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-800">
-            Waiting for a 2nd different authority to approve (self-approval blocked).
+            Waiting for {Math.max(1, state.required_approvals - state.approvals_count)} more different authority approval(s) (self-approval blocked).
           </span>
         )}
 
@@ -226,7 +228,7 @@ export function IdentityRevealCard({
               onClick={() => requestMut.mutate()}
               className="rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800 disabled:opacity-40"
             >
-              {requestMut.isPending ? "Submitting..." : "Submit Request (1/2)"}
+              {requestMut.isPending ? "Submitting..." : "Submit Request (1/3)"}
             </button>
             <button
               type="button"

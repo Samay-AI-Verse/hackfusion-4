@@ -445,7 +445,7 @@ def escalate_timeline(
 # Dual-Authority Break-Glass Identity Reveal (2 Distinct Authorities Required)
 # ---------------------------------------------------------------------------
 
-REQUIRED_REVEAL_APPROVALS = 2
+REQUIRED_REVEAL_APPROVALS = 3
 
 
 def _serialize_identity_state(
@@ -581,9 +581,9 @@ def request_identity_reveal(
             actor="HUMAN_OFFICER",
             actor_user_id=actor.id,
             action_type="IDENTITY_REVEAL_REQUESTED",
-            policy_rule="DUAL_AUTHORITY_BREAK_GLASS_1_OF_2",
+            policy_rule="DUAL_AUTHORITY_BREAK_GLASS_1_OF_3",
             affected_record=grv.tracking_code,
-            reasoning_summary=f"Authority 1/2 ({actor.role} {actor.email}) requested identity reveal. Reason: {reason}. Identity remains HIDDEN.",
+            reasoning_summary=f"Authority 1/3 ({actor.role} {actor.email}) requested identity reveal. Reason: {reason}. Identity remains HIDDEN.",
         )
     )
     db.commit()
@@ -635,7 +635,8 @@ def approve_identity_reveal(
     approval.gate_payload = payload
     approval.reviewer_id = actor.id
     approval.reviewer_notes = req.note.strip()
-    if len({str(a.get("user_id")) for a in approvals if a.get("user_id")}) >= REQUIRED_REVEAL_APPROVALS:
+    approvals_count = len({str(a.get("user_id")) for a in approvals if a.get("user_id")})
+    if approvals_count >= REQUIRED_REVEAL_APPROVALS:
         approval.status = "APPROVED"
         approval.decided_at = now_dt
 
@@ -645,9 +646,17 @@ def approve_identity_reveal(
             actor="HUMAN_OFFICER",
             actor_user_id=actor.id,
             action_type="IDENTITY_REVEAL_APPROVED",
-            policy_rule="DUAL_AUTHORITY_BREAK_GLASS_2_OF_2",
+            policy_rule=f"MULTI_AUTHORITY_BREAK_GLASS_{approvals_count}_OF_{REQUIRED_REVEAL_APPROVALS}",
             affected_record=grv.tracking_code,
-            reasoning_summary=f"Authority 2/2 ({actor.role} {actor.email}) approved dual-authority identity reveal. Real citizen identity unlocked and logged.",
+            reasoning_summary=(
+                f"Authority {approvals_count}/{REQUIRED_REVEAL_APPROVALS} ({actor.role} {actor.email}) approved "
+                f"identity reveal. "
+                + (
+                    "All 3 approvals complete — real citizen identity unlocked and logged."
+                    if approvals_count >= REQUIRED_REVEAL_APPROVALS
+                    else "Identity remains HIDDEN until all 3 authorities approve."
+                )
+            ),
         )
     )
     db.commit()

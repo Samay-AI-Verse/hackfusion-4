@@ -1286,7 +1286,7 @@ def get_grievance_detail(
     if reveal_app is not None:
         approvals_list = (reveal_app.gate_payload or {}).get("approvals") or []
         unique_approvers = {str(a.get("user_id")) for a in approvals_list if a.get("user_id")}
-        identity_revealed = len(unique_approvers) >= 2
+        identity_revealed = len(unique_approvers) >= 3
     work_orders = session.scalars(
         select(WorkOrder).where(WorkOrder.grievance_id == grv.id).order_by(desc(WorkOrder.created_at))
     ).all()
