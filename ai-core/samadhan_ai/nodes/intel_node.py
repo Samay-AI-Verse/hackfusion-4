@@ -159,6 +159,73 @@ class IntelligenceRunner:
                 min_similarity=self.settings.duplicate_similarity_threshold,
                 exclude_grievance_id=grievance_id,
             )
+            # Enforce street/locality-level matching (never merge different streets in the same taluka)
+            norm_loc = lambda s: (s or "").lower().replace("nager", "nagar").replace(",", " ").strip()
+            src_loc = norm_loc(extraction.broad_location_locality)
+            generic = {"", "unspecified", "protected locality", "unknown", effective_taluka.lower()}
+            if src_loc and src_loc not in generic:
+                src_tokens = {t for t in src_loc.split() if len(t) >= 3 and t not in {"road", "street", "area", "bk"}}
+                filtered = []
+                for d in dups:
+                    cand_loc = norm_loc(d.broad_location_locality)
+                    if not cand_loc or cand_loc in generic:
+                        continue
+                    cand_tokens = {t for t in cand_loc.split() if len(t) >= 3 and t not in {"road", "street", "area", "bk"}}
+                    if cand_loc == src_loc or (src_tokens and cand_tokens and (src_tokens & cand_tokens)):
+                        filtered.append(d)
+                dups = filtered
+            # AI-assisted semantic verification (uses Groq LLM when configured; safe deterministic rationale fallback)
+            if dups and self.settings.groq_api_key:
+                try:
+                    import json as _json
+                    from langchain_core.messages import HumanMessage, SystemMessage
+                    from langchain_groq import ChatGroq
+
+                    cand_lines = "\n".join(
+                        f"- {d.tracking_code} | locality={d.broad_location_locality} | sim={d.similarity_score:.2f} | days_apart={d.days_apart} | rationale={d.rationale}"
+                        for d in dups[:5]
+                    )
+                    llm = ChatGroq(
+                        api_key=self.settings.groq_api_key,
+                        model=self.settings.groq_llm_model,
+                        temperature=0.0,
+                    )
+                    resp = llm.invoke(
+                        [
+                            SystemMessage(
+                                content=(
+                                    "You are a civic duplicate-incident verification agent. "
+                                    "Given a new complaint and candidate tickets from the same street/locality, "
+                                    "return ONLY a JSON array of objects: "
+                                    '[{"tracking_code":"...","is_duplicate":true/false,"reason":"1 short sentence"}]. '
+                                    "Only mark is_duplicate=true if they describe the SAME underlying physical incident "
+                                    "at the same street/spot within the time window."
+                                )
+                            ),
+                            HumanMessage(
+                                content=(
+                                    f"New Complaint: category={extraction.suggested_category_id}, "
+                                    f"locality={extraction.broad_location_locality}, "
+                                    f"summary={redact_pii_text(extraction.normalized_text_en or extraction.original_text, sensitive_case=False)}\n"
+                                    f"Candidates:\n{cand_lines}"
+                                )
+                            ),
+                        ]
+                    )
+                    raw = str(resp.content).strip()
+                    if "```" in raw:
+                        raw = raw.split("```")[1].replace("json", "", 1).strip()
+                    verdicts = {item["tracking_code"]: item for item in _json.loads(raw) if isinstance(item, dict) and "tracking_code" in item}
+                    verified = []
+                    for d in dups:
+                        v = verdicts.get(d.tracking_code)
+                        if v is None or v.get("is_duplicate", True):
+                            if v and v.get("reason"):
+                                d = d.model_copy(update={"rationale": f"[AI Verified] {v['reason']}"})
+                            verified.append(d)
+                    dups = verified
+                except Exception as ai_exc:
+                    logger.warning("AI duplicate verification fell back to vector+street match: %s", ai_exc)
             return {"duplicate_candidates": [d.model_dump() for d in dups]}
         except Exception as exc:
             logger.warning("Duplicate cluster check degraded safely: %s", exc)

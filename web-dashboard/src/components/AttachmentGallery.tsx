@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import React, { useEffect, useState } from "react";
 import { Download, ImageIcon, Maximize2, X } from "lucide-react";
@@ -37,7 +37,7 @@ function AttachmentThumbnail({
   }, [item.id]);
 
   return (
-    <div className="group relative overflow-hidden rounded-[12px] border border-[#ddd6ca] bg-[#faf8f4] transition-all hover:border-[#cf6d39]/70">
+    <div className="group relative overflow-hidden rounded-[12px] border border-[#e2e8f0] bg-[#f7f9fc] transition-all hover:border-[#5a8bd6]/70">
       {url ? (
         <button
           suppressHydrationWarning
@@ -50,18 +50,18 @@ function AttachmentThumbnail({
             alt={item.filename}
             className="h-40 w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
           />
-          <span className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-[8px] bg-[#161614]/70 text-white opacity-0 backdrop-blur-sm transition-opacity group-hover:opacity-100">
+          <span className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-[8px] bg-[#14161a]/70 text-white opacity-0 backdrop-blur-sm transition-opacity group-hover:opacity-100">
             <Maximize2 className="h-3.5 w-3.5" />
           </span>
         </button>
       ) : (
-        <div className="flex h-40 items-center justify-center bg-[#f3efe8] text-xs text-[#78716c]">
+        <div className="flex h-40 items-center justify-center bg-[#f4f6f9] text-xs text-[#6e7682]">
           {failed ? "Preview unavailable" : "Loading photo..."}
         </div>
       )}
-      <div className="flex items-center justify-between gap-2 border-t border-[#e6dfd4] px-3 py-2 text-xs text-[#44403c]">
-        <span className="truncate font-medium text-[#161614]">{item.filename}</span>
-        <span className="shrink-0 font-mono text-[10px] text-[#78716c]">
+      <div className="flex items-center justify-between gap-2 border-t border-[#e6dfd4] px-3 py-2 text-xs text-[#374151]">
+        <span className="truncate font-medium text-[#14161a]">{item.filename}</span>
+        <span className="shrink-0 font-mono text-[10px] text-[#6e7682]">
           {Math.max(1, Math.round(item.file_size_bytes / 1024))} KB
         </span>
       </div>
@@ -76,13 +76,13 @@ export function AttachmentGallery({ attachments }: { attachments: AttachmentItem
 
   return (
     <>
-      <div className="mt-3 rounded-[14px] border border-[#e0d9cc] bg-[#f3efe8] p-3.5">
+      <div className="mt-3 rounded-[14px] border border-[#edf1f7] bg-[#f4f6f9] p-3.5">
         <div className="mb-2.5 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-[#161614]">
-            <ImageIcon className="h-4 w-4 text-[#cf6d39]" />
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-[#14161a]">
+            <ImageIcon className="h-4 w-4 text-[#5a8bd6]" />
             <span>Photo Evidence ({attachments.length})</span>
           </div>
-          <span className="font-mono text-[10px] text-[#78716c]">Click photo to inspect</span>
+          <span className="font-mono text-[10px] text-[#6e7682]">Click photo to inspect</span>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           {attachments.map((att) => (
@@ -108,7 +108,7 @@ export function AttachmentGallery({ attachments }: { attachments: AttachmentItem
             <div className="flex items-center justify-between gap-3 border-b border-white/10 px-5 py-3 text-white">
               <div className="min-w-0">
                 <p className="truncate text-sm font-semibold">{lightbox.item.filename}</p>
-                <p className="font-mono text-[10px] text-[#a8a29e]">
+                <p className="font-mono text-[10px] text-[#9aa2ae]">
                   {lightbox.item.content_type} ·{" "}
                   {Math.max(1, Math.round(lightbox.item.file_size_bytes / 1024))} KB
                 </p>

@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -22,10 +22,10 @@ interface ChatMessage {
 type UILangPref = "auto" | "en" | "hi" | "mr";
 
 const WELCOME_MESSAGES: Record<UILangPref, string> = {
-  auto: "Hello / नमस्कार / नमस्ते! I am your SamadhanSetu Grievance Assistant. Describe your civic issue in Marathi, Hindi, Hinglish, or English (text or voice), or share a GRV-... tracking code.",
-  mr: "नमस्कार! मी SamadhanSetu जिल्हा तक्रार सहाय्यक आहे. कृपया तुमची नागरी तक्रार मराठीमध्ये टाइप करा किंवा आवाज रेकॉर्ड करा.",
-  hi: "नमस्ते! मैं SamadhanSetu जिला शिकायत सहायक हूँ। कृपया अपनी नागरिक शिकायत हिंदी में लिखें या आवाज़ रिकॉर्ड करें।",
-  en: "Hello! I am your SamadhanSetu District Grievance Assistant. Please describe your civic issue in English or share a GRV-... tracking code.",
+  auto: "Hello / नमस्कार / नमस्ते! I am your JanSparsh Grievance Assistant. Describe your civic issue in Marathi, Hindi, Hinglish, or English (text or voice), or share a GRV-... tracking code.",
+  mr: "नमस्कार! मी JanSparsh जिल्हा तक्रार सहाय्यक आहे. कृपया तुमची नागरी तक्रार मराठीमध्ये टाइप करा किंवा आवाज रेकॉर्ड करा.",
+  hi: "नमस्ते! मैं JanSparsh जिला शिकायत सहायक हूँ। कृपया अपनी नागरिक शिकायत हिंदी में लिखें या आवाज़ रिकॉर्ड करें।",
+  en: "Hello! I am your JanSparsh District Grievance Assistant. Please describe your civic issue in English or share a GRV-... tracking code.",
 };
 
 const SAMPLE_CHIPS = [

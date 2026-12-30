@@ -167,6 +167,40 @@ def _citizen_status_label(status_value: str) -> str:
     return status_value
 
 
+_STAFF_STATUS_COMMAND = re.compile(r"^STATUS(?:\s+([A-Z0-9-]{4,32}))?$", re.IGNORECASE)
+
+
+def _staff_status_for_contact(session: Session, user: User, tracking_code: str | None) -> str:
+    stmt = select(Grievance)
+    if user.role == "OFFICER":
+        stmt = stmt.where(
+            (Grievance.assigned_officer_id == user.id)
+            | (Grievance.department_id == user.department_id)
+        )
+    else:
+        stmt = stmt.where(Grievance.department_id == user.department_id)
+    if tracking_code:
+        stmt = stmt.where(Grievance.tracking_code == tracking_code.upper())
+    grievances = list(
+        session.scalars(stmt.order_by(Grievance.updated_at.desc()).limit(5)).all()
+    )
+    if not grievances:
+        return "No matching complaint found for your department."
+    lines = []
+    for item in grievances:
+        due = item.due_at.strftime("%d %b %Y") if item.due_at else "N/A"
+        assignee = item.assigned_to_label or item.department_id
+        lines.append(
+            f"*{item.tracking_code}*\n"
+            f"• Status: {item.status}\n"
+            f"• Priority: {item.priority}\n"
+            f"• Location: {item.broad_location_locality}, {item.broad_location_taluka}\n"
+            f"• Assigned: {assignee}\n"
+            f"• Due: {due}"
+        )
+    return "\n\n".join(lines)
+
+
 def _status_for_contact(session: Session, user: User, tracking_code: str | None) -> str:
     stmt = select(Grievance).where(Grievance.citizen_id == user.id)
     if tracking_code:
@@ -487,9 +521,18 @@ def _handle_message(
         action_reply = _process_staff_action(session, event, contact, message)
         if action_reply is not None:
             return action_reply, None
+        staff_status_match = _STAFF_STATUS_COMMAND.fullmatch(message)
+        staff_track_match = _TRACK_COMMAND.fullmatch(message)
+        if upper in {"CHECK STATUS", "STATUS"} or staff_status_match is not None or staff_track_match is not None:
+            code = (
+                staff_status_match.group(1)
+                if staff_status_match and staff_status_match.group(1)
+                else (staff_track_match.group(1) if staff_track_match else None)
+            )
+            return _staff_status_for_contact(session, user, code), [{"id": "STATUS", "title": "Check Status"}]
         return (
-            "Staff WhatsApp is for assignment alerts only. Reply ACCEPT <code> or ACK <code> from an assignment message. Send STOP to opt out.",
-            None,
+            "Tap *Accept Case* / *Acknowledge* on an assignment alert, or tap *Check Status* to view live complaint status.",
+            [{"id": "STATUS", "title": "Check Status"}],
         )
     if user.role != "CITIZEN":
         return "This account cannot use the Citizen WhatsApp service. Please contact support.", None
@@ -500,7 +543,13 @@ def _handle_message(
         return _status_for_contact(session, user, code), _BTN_MENU
     if upper == "CANCEL":
         if contact.active_draft_id:
-            grievance_service.cancel_draft(session, contact.active_draft_id, _actor(user))
+            existing_draft = session.get(GrievanceDraft, contact.active_draft_id)
+            if (
+                existing_draft is not None
+                and existing_draft.citizen_id == user.id
+                and existing_draft.status == "DRAFT"
+            ):
+                grievance_service.cancel_draft(session, contact.active_draft_id, _actor(user))
             contact.active_draft_id = None
         return "Draft cancelled. Send a new message whenever you want to report an issue.", _BTN_MENU
     if not message:
@@ -522,6 +571,17 @@ def _handle_message(
         audio_bytes, audio_filename, audio_mime_type = downloaded
         raw_text_for_intake = None
 
+    active_draft_id = contact.active_draft_id
+    if active_draft_id is not None:
+        existing_draft = session.get(GrievanceDraft, active_draft_id)
+        if (
+            existing_draft is None
+            or existing_draft.citizen_id != user.id
+            or existing_draft.status != "DRAFT"
+        ):
+            contact.active_draft_id = None
+            active_draft_id = None
+
     response = grievance_service.create_intake_draft(
         session=session,
         actor=_actor(user),
@@ -531,7 +591,7 @@ def _handle_message(
         audio_filename=audio_filename,
         audio_mime_type=audio_mime_type,
         language_hint=None,
-        draft_id=contact.active_draft_id,
+        draft_id=active_draft_id,
     )
     contact.active_draft_id = response.draft_id
     transcript_prefix = ""
@@ -541,16 +601,16 @@ def _handle_message(
             transcript_prefix = f"Voice note heard: \"{heard}\"\n\n"
     if response.submitted_grievance is not None:
         grievance = response.submitted_grievance.grievance
-        contact.active_draft_id = response.draft_id
-        assignee = grievance.assigned_to_label or grievance.department_id
+        contact.active_draft_id = None
+        dept_label = grievance.department_id
         friendly_status = _citizen_status_label(grievance.status)
         if grievance.status == "In Progress":
             return (
                 f"{transcript_prefix}"
                 f"Complaint submitted & auto-assigned! ✅\n"
                 f"Tracking ID: {grievance.tracking_code}\n"
-                f"Department: {grievance.department_id}\n"
-                f"Assigned to: {assignee}\n"
+                f"Department: {dept_label}\n"
+                f"Assigned to: {dept_label} Officer\n"
                 f"Status: {friendly_status}\n"
                 "Send STATUS any time to check progress.",
                 _BTN_MENU,
@@ -629,26 +689,74 @@ def process_next_inbound_event(session: Session, settings: BackendSettings) -> b
     event.attempts += 1
     event.next_attempt_at = datetime.now(timezone.utc) + timedelta(minutes=2)
     event_id = event.id
+    event_from_phone = event.from_phone
+    event_received_at = event.received_at
+    event_attempts = event.attempts
     session.commit()
     event = session.get(WhatsAppInboundEvent, event_id)
     if event is None:
         raise RuntimeError("WhatsApp inbound event disappeared while being processed.")
+
+    # Never replay a delayed retry after the citizen has already sent a newer message;
+    # doing so produces out-of-order/duplicate replies that pollute the active draft.
+    if event_attempts > 1:
+        newer_exists = session.scalar(
+            select(WhatsAppInboundEvent.id)
+            .where(
+                WhatsAppInboundEvent.from_phone == event_from_phone,
+                WhatsAppInboundEvent.received_at > event_received_at,
+                WhatsAppInboundEvent.id != event_id,
+            )
+            .limit(1)
+        )
+        if newer_exists is not None:
+            event.status = "FAILED"
+            event.message_body = None
+            event.last_error = "Superseded by newer message"
+            event.processed_at = datetime.now(timezone.utc)
+            session.commit()
+            return True
+
     try:
         _process_event(session, event, settings)
+    except HTTPException as exc:
+        session.rollback()
+        failed = session.get(WhatsAppInboundEvent, event_id)
+        if failed is None:
+            raise
+        if 400 <= exc.status_code < 500:
+            failed.status = "FAILED"
+            failed.message_body = None
+            failed.last_error = f"HTTPException({exc.status_code}): {str(exc.detail)[:200]}"
+            logger.warning("WhatsApp inbound event %s failed permanently (%s).", failed.id, exc.status_code)
+            session.commit()
+            return True
+        failed.last_error = f"HTTPException({exc.status_code}): processing failed"[:240]
+        if failed.attempts >= 4:
+            failed.status = "FAILED"
+            failed.message_body = None
+            logger.error("WhatsApp inbound event %s failed after retries (%s).", failed.id, exc.status_code)
+        else:
+            failed.status = "RETRY"
+            failed.next_attempt_at = datetime.now(timezone.utc) + timedelta(
+                seconds=min(300, 15 * 2 ** min(failed.attempts, 5))
+            )
+        session.commit()
+        return True
     except Exception as exc:
         session.rollback()
         failed = session.get(WhatsAppInboundEvent, event_id)
         if failed is None:
             raise
         failed.last_error = f"{type(exc).__name__}: processing failed"[:240]
-        if failed.attempts >= 8:
+        if failed.attempts >= 4:
             failed.status = "FAILED"
             failed.message_body = None
             logger.error("WhatsApp inbound event %s failed after retries (%s).", failed.id, type(exc).__name__)
         else:
             failed.status = "RETRY"
             failed.next_attempt_at = datetime.now(timezone.utc) + timedelta(
-                seconds=min(3600, 15 * 2 ** min(failed.attempts, 8))
+                seconds=min(300, 15 * 2 ** min(failed.attempts, 5))
             )
         session.commit()
         return True

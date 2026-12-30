@@ -61,6 +61,7 @@ class OfficialRegisterRequest(OfficialVerificationFields):
     phone_number: str
     role: Literal["DEPARTMENT", "OFFICER"]
     department_id: str = Field(min_length=1, max_length=16)
+    department_ids: list[str] | None = None
     email_notifications_enabled: bool = False
 
     @field_validator("phone_number")
@@ -81,6 +82,33 @@ class AccessDecisionRequest(BaseModel):
     decision: Literal["APPROVE", "REJECT"]
 
 
+class UpdateOfficialAccountRequest(OfficialVerificationFields):
+    full_name: str | None = Field(default=None, min_length=2, max_length=160)
+    phone_number: str | None = None
+    role: Literal["DEPARTMENT", "OFFICER"] | None = None
+    department_id: str | None = Field(default=None, max_length=16)
+    department_ids: list[str] | None = None
+    account_status: Literal["PENDING", "APPROVED", "REJECTED"] | None = None
+
+    @field_validator("phone_number")
+    @classmethod
+    def _clean_phone_opt(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return normalize_indian_mobile(cleaned) if cleaned else None
+
+    @field_validator("full_name")
+    @classmethod
+    def _clean_name_opt(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if len(cleaned) < 2:
+            raise ValueError("Please enter a valid full name.")
+        return cleaned
+
+
 class DepartmentOption(BaseModel):
     department_id: str
     department_name: str
@@ -96,6 +124,8 @@ class OfficialAccountItem(BaseModel):
     role: Literal["DEPARTMENT", "OFFICER"]
     department_id: str
     department_name: str
+    department_ids: list[str] = Field(default_factory=list)
+    department_names: list[str] = Field(default_factory=list)
     account_status: Literal["PENDING", "APPROVED", "REJECTED"]
     created_at: datetime
 
@@ -149,6 +179,7 @@ class UserProfile(BaseModel):
     full_name: str
     role: Literal["CITIZEN", "DEPARTMENT", "OFFICER", "ADMIN"]
     department_id: str | None = None
+    department_ids: list[str] = Field(default_factory=list)
     preferred_language: str
     account_status: Literal["PENDING", "APPROVED", "REJECTED"] = "APPROVED"
     gender: str | None = None
@@ -191,6 +222,7 @@ class GoogleCompleteRegistrationRequest(OfficialVerificationFields):
     full_name: str = Field(min_length=2, max_length=160)
     role: Literal["CITIZEN", "DEPARTMENT", "OFFICER"] = "CITIZEN"
     department_id: str | None = Field(default=None, max_length=16)
+    department_ids: list[str] | None = None
     gender: Literal["Male", "Female", "Other", "Prefer not to say"] | None = None
     phone_number: str
     email_notifications_enabled: bool = False

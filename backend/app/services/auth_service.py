@@ -6,7 +6,7 @@ import uuid
 
 from datetime import datetime, timezone
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import Connection, func, select, text
 from sqlalchemy.orm import Session
 
 from app.core.config import BackendSettings
@@ -28,10 +28,223 @@ from app.schemas.auth import (
     RegisterRequest,
     SwitchToCitizenRequest,
     TokenResponse,
+    UpdateOfficialAccountRequest,
     UserProfile,
 )
 from app.services.notification_service import ensure_staff_whatsapp_contact, queue_staff_whatsapp_message
-from database.schema import AuditLog, Department, Grievance, User, UserSession
+from database.schema import AuditLog, Department, Grievance, User, UserDepartment, UserSession
+
+_USER_DEPTS_TABLE_READY = False
+
+
+def _ensure_user_departments_table(session: Session) -> bool:
+    """Safely ensure user_departments exists in its own committed transaction."""
+    global _USER_DEPTS_TABLE_READY
+    if _USER_DEPTS_TABLE_READY:
+        return True
+    try:
+        # Check inside a savepoint first (fast path when table already exists).
+        with session.begin_nested():
+            exists = session.execute(text("SELECT to_regclass('public.user_departments')")).scalar()
+        if exists:
+            _USER_DEPTS_TABLE_READY = True
+            return True
+
+        # Create the table in an independent committed transaction so GET requests
+        # that close without calling session.commit() do not roll back the DDL.
+        bind = session.get_bind()
+        engine = bind.engine if isinstance(bind, Connection) else bind
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    CREATE TABLE IF NOT EXISTS user_departments (
+                        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        department_id VARCHAR(16) NOT NULL REFERENCES departments(department_id) ON DELETE CASCADE,
+                        is_primary BOOLEAN NOT NULL DEFAULT FALSE,
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                        PRIMARY KEY (user_id, department_id)
+                    )
+                    """
+                )
+            )
+        _USER_DEPTS_TABLE_READY = True
+        return True
+    except Exception:
+        return False
+
+
+def _resolve_requested_departments(
+    session: Session,
+    *,
+    role: str,
+    primary_dept_id: str,
+    extra_dept_ids: list[str] | None,
+) -> list[Department]:
+    """Validate and deduplicate requested departments (officers may pick multiple)."""
+    raw_ids: list[str] = []
+    if role == "OFFICER" and extra_dept_ids:
+        raw_ids.extend(extra_dept_ids)
+    if primary_dept_id:
+        raw_ids.append(primary_dept_id)
+
+    seen: set[str] = set()
+    cleaned_ids: list[str] = []
+    for item in raw_ids:
+        code = (item or "").strip().upper()
+        if code and code not in seen:
+            seen.add(code)
+            cleaned_ids.append(code)
+
+    if not cleaned_ids:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Please select at least one department.")
+
+    # Only officers may attach multiple departments
+    if role != "OFFICER":
+        cleaned_ids = [cleaned_ids[0]]
+
+    resolved: list[Department] = []
+    for code in cleaned_ids:
+        dept = session.get(Department, code)
+        if dept is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Selected department '{code}' was not found.",
+            )
+        resolved.append(dept)
+    return resolved
+
+
+def _sync_user_departments(session: Session, user_id: uuid.UUID, departments: list[Department]) -> None:
+    if not departments:
+        return
+    if not _ensure_user_departments_table(session):
+        return
+    existing = session.scalars(select(UserDepartment).where(UserDepartment.user_id == user_id)).all()
+    for row in existing:
+        session.delete(row)
+    session.flush()
+    for idx, dept in enumerate(departments):
+        session.add(
+            UserDepartment(
+                user_id=user_id,
+                department_id=dept.department_id,
+                is_primary=(idx == 0),
+            )
+        )
+
+
+def _load_user_departments_map(
+    session: Session,
+    users: list[User],
+) -> dict[uuid.UUID, tuple[list[str], list[str]]]:
+    """Return {user_id: (department_ids, department_names)} ordered with primary first."""
+    out: dict[uuid.UUID, tuple[list[str], list[str]]] = {}
+    if not users:
+        return out
+    if not _ensure_user_departments_table(session):
+        return out
+    try:
+        user_ids = [u.id for u in users]
+        with session.begin_nested():
+            rows = session.execute(
+                select(UserDepartment.user_id, UserDepartment.department_id, Department.department_name, UserDepartment.is_primary)
+                .join(Department, UserDepartment.department_id == Department.department_id)
+                .where(UserDepartment.user_id.in_(user_ids))
+                .order_by(UserDepartment.is_primary.desc(), Department.department_name.asc())
+            ).all()
+        for uid, did, dname, _ in rows:
+            ids, names = out.setdefault(uid, ([], []))
+            if did not in ids:
+                ids.append(did)
+                names.append(dname)
+    except Exception:
+        return {}
+    return out
+
+
+def update_official_account(
+    session: Session,
+    user_id: uuid.UUID,
+    req: UpdateOfficialAccountRequest,
+    actor: AuthenticatedUser,
+) -> OfficerRosterItem:
+    """Allow Admin (any official) or Department Head (own dept officers) to edit official details."""
+    account = session.get(User, user_id)
+    if account is None or account.role not in {"OFFICER", "DEPARTMENT"}:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Official account not found.")
+
+    if actor.role == "DEPARTMENT":
+        if account.role != "OFFICER" or account.department_id != actor.department_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You can only edit officers in your own department.",
+            )
+    elif actor.role != "ADMIN":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized to edit official accounts.")
+
+    if req.full_name is not None:
+        account.full_name = req.full_name.strip()
+    if req.phone_number is not None:
+        account.phone_number = req.phone_number
+    if req.designation is not None:
+        account.designation = req.designation
+    if req.employee_id is not None:
+        account.employee_id = req.employee_id
+    if actor.role == "ADMIN":
+        if req.role is not None:
+            account.role = req.role
+        if req.account_status is not None:
+            account.account_status = req.account_status
+
+    if req.department_id is not None or req.department_ids is not None:
+        primary_code = (req.department_id or account.department_id or "").strip().upper()
+        resolved = _resolve_requested_departments(
+            session,
+            role=account.role,
+            primary_dept_id=primary_code,
+            extra_dept_ids=req.department_ids,
+        )
+        account.department_id = resolved[0].department_id
+        _sync_user_departments(session, account.id, resolved)
+
+    # Immediately sync WhatsApp contact with updated phone number & name
+    ensure_staff_whatsapp_contact(session, account)
+
+    session.add(
+        AuditLog(
+            actor="HUMAN_ADMIN" if actor.role == "ADMIN" else "DEPARTMENT",
+            actor_user_id=actor.id,
+            action_type="OFFICIAL_ACCOUNT_UPDATED",
+            affected_record=account.email[:128],
+            reasoning_summary=f"{actor.email} saved manual profile update for {account.full_name} ({account.role}, {account.department_id}).",
+        )
+    )
+    session.commit()
+    session.refresh(account)
+
+    dept = session.get(Department, account.department_id) if account.department_id else None
+    dept_map = _load_user_departments_map(session, [account])
+    extra_ids, extra_names = dept_map.get(account.id, ([], []))
+
+    active_cnt = session.scalar(
+        select(func.count(Grievance.id)).where(
+            Grievance.assigned_officer_id == account.id,
+            Grievance.status.notin_(("Resolved", "Closed")),
+        )
+    ) or 0
+    resolved_cnt = session.scalar(
+        select(func.count(Grievance.id)).where(
+            Grievance.assigned_officer_id == account.id,
+            Grievance.status.in_(("Resolved", "Closed")),
+        )
+    ) or 0
+
+    return OfficerRosterItem(
+        **_account_item(account, dept.department_name if dept else (account.department_id or ""), extra_ids, extra_names).model_dump(),
+        active_cases=int(active_cnt),
+        resolved_cases=int(resolved_cnt),
+    )
 
 DEMO_PERSONA_SPECS = {
     "CITIZEN": {
@@ -133,9 +346,15 @@ def register_official(session: Session, req: OfficialRegisterRequest) -> Officia
             status_code=status.HTTP_409_CONFLICT,
             detail="An account with this email already exists.",
         )
-    department = session.get(Department, req.department_id.strip().upper())
-    if department is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Selected department was not found.")
+    departments = _resolve_requested_departments(
+        session,
+        role=req.role,
+        primary_dept_id=req.department_id,
+        extra_dept_ids=req.department_ids,
+    )
+    primary_dept = departments[0]
+    dept_ids = [d.department_id for d in departments]
+    dept_labels = ", ".join(f"{d.department_name} ({d.department_id})" for d in departments)
 
     user = User(
         email=email,
@@ -146,13 +365,14 @@ def register_official(session: Session, req: OfficialRegisterRequest) -> Officia
         designation=req.designation,
         employee_id=req.employee_id,
         role=req.role,
-        department_id=department.department_id,
+        department_id=primary_dept.department_id,
         preferred_language="en",
         account_status="PENDING",
         is_demo_account=False,
     )
     session.add(user)
     session.flush()
+    _sync_user_departments(session, user.id, departments)
     session.add(
         AuditLog(
             actor="SYSTEM",
@@ -160,7 +380,7 @@ def register_official(session: Session, req: OfficialRegisterRequest) -> Officia
             action_type="OFFICIAL_ACCESS_REQUESTED",
             affected_record=user.email,
             reasoning_summary=(
-                f"{user.role} access requested for department {department.department_id}; awaiting approval."
+                f"{user.role} access requested for department(s) {', '.join(dept_ids)}; awaiting approval."
             ),
         )
     )
@@ -172,10 +392,13 @@ def register_official(session: Session, req: OfficialRegisterRequest) -> Officia
         event_key=f"official-registered:{user.id}",
         text=(
             f"Hi {role_label} {user.full_name},\n\n"
-            f"Your SamadhanSetu registration for {department.department_name} ({department.department_id}) "
+            f"Your LokSetu registration for {dept_labels} "
             "has been received and is pending approval.\n"
             "Once approved by Admin/Department, you will receive live complaint assignments on this WhatsApp number."
         ),
+        buttons=[
+            {"id": "STATUS", "title": "Check Status"},
+        ],
     )
     session.commit()
     session.refresh(user)
@@ -187,6 +410,7 @@ def register_official(session: Session, req: OfficialRegisterRequest) -> Officia
             full_name=user.full_name,
             role=user.role,  # type: ignore[arg-type]
             department_id=user.department_id,
+            department_ids=dept_ids,
             preferred_language=user.preferred_language,
             account_status=user.account_status,  # type: ignore[arg-type]
             gender=getattr(user, "gender", None),
@@ -215,10 +439,17 @@ def list_pending_officers(session: Session, department_id: str | None = None) ->
             User.account_status == "PENDING",
         )
     )
-    if department_id:
-        stmt = stmt.where(User.department_id == department_id)
     rows = session.execute(stmt.order_by(User.created_at.asc())).all()
-    return [_account_item(user, department_name) for user, department_name in rows]
+    users = [u for u, _ in rows]
+    dept_map = _load_user_departments_map(session, users)
+    items: list[OfficialAccountItem] = []
+    for user, department_name in rows:
+        extra_ids, extra_names = dept_map.get(user.id, ([], []))
+        if department_id:
+            if user.department_id != department_id and department_id not in extra_ids:
+                continue
+        items.append(_account_item(user, department_name, extra_ids, extra_names))
+    return items
 
 
 def list_department_officers(session: Session, department_id: str | None = None) -> list[OfficerRosterItem]:
@@ -230,9 +461,14 @@ def list_department_officers(session: Session, department_id: str | None = None)
             User.account_status == "APPROVED",
         )
     )
-    if department_id:
-        stmt = stmt.where(User.department_id == department_id)
     rows = session.execute(stmt.order_by(User.department_id.asc(), User.full_name.asc())).all()
+    dept_map = _load_user_departments_map(session, [u for u, _ in rows])
+    if department_id:
+        rows = [
+            (u, dname)
+            for u, dname in rows
+            if u.department_id == department_id or department_id in dept_map.get(u.id, ([], []))[0]
+        ]
 
     officer_ids = [user.id for user, _ in rows]
     counts_by_officer: dict[uuid.UUID, list[int]] = {}
@@ -254,9 +490,10 @@ def list_department_officers(session: Session, department_id: str | None = None)
     roster: list[OfficerRosterItem] = []
     for user, department_name in rows:
         active_cases, resolved_cases = counts_by_officer.get(user.id, [0, 0])
+        extra_ids, extra_names = dept_map.get(user.id, ([], []))
         roster.append(
             OfficerRosterItem(
-                **_account_item(user, department_name).model_dump(),
+                **_account_item(user, department_name, extra_ids, extra_names).model_dump(),
                 active_cases=active_cases,
                 resolved_cases=resolved_cases,
             )
@@ -264,7 +501,14 @@ def list_department_officers(session: Session, department_id: str | None = None)
     return roster
 
 
-def _account_item(user: User, department_name: str) -> OfficialAccountItem:
+def _account_item(
+    user: User,
+    department_name: str,
+    department_ids: list[str] | None = None,
+    department_names: list[str] | None = None,
+) -> OfficialAccountItem:
+    ids = department_ids if department_ids else ([user.department_id] if user.department_id else [])
+    names = department_names if department_names else ([department_name] if department_name else [])
     return OfficialAccountItem(
         id=user.id,
         email=user.email,
@@ -275,6 +519,8 @@ def _account_item(user: User, department_name: str) -> OfficialAccountItem:
         role=user.role,  # type: ignore[arg-type]
         department_id=user.department_id or "",
         department_name=department_name,
+        department_ids=ids,
+        department_names=names,
         account_status=user.account_status,  # type: ignore[arg-type]
         created_at=user.created_at,
     )
@@ -304,6 +550,9 @@ def decide_department_account(
                 f"Your SamadhanSetu Department account for {department.department_name} ({department.department_id}) "
                 "is APPROVED! You can now sign in to the department dashboard and manage officers & complaints."
             ),
+            buttons=[
+                {"id": "STATUS", "title": "Check Status"},
+            ],
         )
     session.commit()
     session.refresh(account)
@@ -336,6 +585,9 @@ def decide_officer_account(
                 f"Your SamadhanSetu Officer account for {department.department_name} ({department.department_id}) "
                 "is APPROVED! Open the SamadhanSetu mobile app to view your department complaints and live alerts."
             ),
+            buttons=[
+                {"id": "STATUS", "title": "Check Status"},
+            ],
         )
     session.commit()
     session.refresh(account)

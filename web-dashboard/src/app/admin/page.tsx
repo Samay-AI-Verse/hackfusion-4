@@ -29,7 +29,7 @@ function OverviewGauge({
         <path
           d="M 26 90 A 64 64 0 0 1 154 90"
           fill="none"
-          stroke="#ece5d8"
+          stroke="#edf1f7"
           strokeWidth="14"
           strokeLinecap="round"
         />
@@ -55,12 +55,12 @@ function OverviewGauge({
           x="90"
           y="74"
           textAnchor="middle"
-          fill="#161614"
+          fill="#14161a"
           className="font-mono text-[26px] font-bold"
         >
           {total}
         </text>
-        <text x="90" y="92" textAnchor="middle" fill="#78716c" fontSize="11">
+        <text x="90" y="92" textAnchor="middle" fill="#6e7682" fontSize="11">
           Total cases
         </text>
       </svg>
@@ -68,11 +68,11 @@ function OverviewGauge({
       <div className="mt-3 w-full space-y-1.5 text-xs">
         {segments.map((seg) => (
           <div key={seg.label} className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-2 text-[#57534e]">
+            <span className="inline-flex items-center gap-2 text-[#5f6773]">
               <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: seg.color }} />
               {seg.label}
             </span>
-            <span className="font-mono font-bold text-[#161614]">{seg.value}</span>
+            <span className="font-mono font-bold text-[#14161a]">{seg.value}</span>
           </div>
         ))}
       </div>
@@ -147,16 +147,16 @@ function TotalComplaintsLineChart({
   const activePoint = series[activeIdx];
 
   return (
-    <div className="rounded-2xl border border-[#e5ded2] bg-white p-5 shadow-xs">
+    <div className="rounded-[22px] bg-white p-5 shadow-[0_2px_14px_rgba(17,24,39,0.035)]">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-4">
-          <h2 className="text-sm font-bold text-[#161614]">Total Complaints</h2>
-          <div className="flex items-center gap-3 text-[11px] text-[#57534e]">
+          <h2 className="text-sm font-bold text-[#14161a]">Total Complaints</h2>
+          <div className="flex items-center gap-3 text-[11px] text-[#6e7682]">
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-[#2563eb]" /> Pending
+              <span className="h-2 w-2 rounded-full bg-[#8fb3e8]" /> Pending
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-[#06b6d4]" /> In Progress
+              <span className="h-2 w-2 rounded-full bg-[#e5b3ce]" /> In Progress
             </span>
           </div>
         </div>
@@ -165,7 +165,7 @@ function TotalComplaintsLineChart({
           suppressHydrationWarning
           value={rangeDays}
           onChange={(e) => setRangeDays(Number(e.target.value) as 14 | 30)}
-          className="rounded-full border border-[#e5ded2] bg-[#faf8f4] px-3 py-1 text-xs font-medium text-[#292524] focus:border-[#2563eb] focus:outline-none"
+          className="rounded-full bg-[#f4f6f9] px-3.5 py-1.5 text-xs font-semibold text-[#14161a] focus:outline-none"
         >
           <option value={14}>Last 14 days</option>
           <option value={30}>Last 30 days</option>
@@ -183,7 +183,7 @@ function TotalComplaintsLineChart({
                 y1={PAD_T}
                 x2={xOf(i)}
                 y2={PAD_T + plotH}
-                stroke="#f0ece4"
+                stroke="#edf1f7"
                 strokeWidth={1}
               />
             ) : null
@@ -194,7 +194,7 @@ function TotalComplaintsLineChart({
             y1={PAD_T + plotH}
             x2={W - PAD_R}
             y2={PAD_T + plotH}
-            stroke="#e5ded2"
+            stroke="#edf1f7"
             strokeWidth={1}
           />
           {/* Y-axis ticks */}
@@ -204,7 +204,7 @@ function TotalComplaintsLineChart({
               x={PAD_L - 8}
               y={yOf(tv) + 4}
               textAnchor="end"
-              fill="#8e887f"
+              fill="#8b93a1"
               fontSize="10"
               className="font-mono"
             >
@@ -221,7 +221,7 @@ function TotalComplaintsLineChart({
                 x={xOf(i)}
                 y={H - 8}
                 textAnchor="middle"
-                fill="#8e887f"
+                fill="#8b93a1"
                 fontSize="10"
               >
                 {s.label}
@@ -230,8 +230,8 @@ function TotalComplaintsLineChart({
           })}
 
           {/* Lines */}
-          <path d={pendingPath} fill="none" stroke="#2563eb" strokeWidth={2} />
-          <path d={progressPath} fill="none" stroke="#06b6d4" strokeWidth={2} />
+          <path d={pendingPath} fill="none" stroke="#8fb3e8" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" />
+          <path d={progressPath} fill="none" stroke="#e5b3ce" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" />
 
           {/* Highlighted point rings */}
           {activePoint && (
@@ -240,27 +240,27 @@ function TotalComplaintsLineChart({
                 cx={xOf(activeIdx)}
                 cy={yOf(activePoint.pending)}
                 r={8}
-                fill="#2563eb"
-                fillOpacity={0.14}
+                fill="#8fb3e8"
+                fillOpacity={0.22}
               />
               <circle
                 cx={xOf(activeIdx)}
                 cy={yOf(activePoint.pending)}
                 r={4}
-                fill="#2563eb"
+                fill="#5a8bd6"
               />
               <circle
                 cx={xOf(activeIdx)}
                 cy={yOf(activePoint.inProgress)}
                 r={8}
-                fill="#06b6d4"
-                fillOpacity={0.16}
+                fill="#e5b3ce"
+                fillOpacity={0.25}
               />
               <circle
                 cx={xOf(activeIdx)}
                 cy={yOf(activePoint.inProgress)}
                 r={4}
-                fill="#06b6d4"
+                fill="#c77ca4"
               />
             </>
           )}
@@ -280,21 +280,21 @@ function TotalComplaintsLineChart({
           ))}
         </svg>
 
-        {/* Floating Tooltip Card */}
-        {activePoint && (
-          <div className="pointer-events-none absolute right-4 top-2 rounded-xl border border-[#e5ded2] bg-white px-3.5 py-2.5 text-xs shadow-lg">
-            <p className="mb-1 text-[10px] font-semibold text-[#78716c]">{activePoint.label}</p>
+        {/* Floating Tooltip Card — only on hover, placed on left so latest points stay unobstructed */}
+        {hoverIdx !== null && series[hoverIdx] && (
+          <div className="pointer-events-none absolute left-14 top-2 rounded-xl border border-[#edf1f7] bg-white/95 px-3.5 py-2.5 text-xs shadow-lg backdrop-blur-xs">
+            <p className="mb-1 text-[10px] font-semibold text-[#6e7682]">{series[hoverIdx].label}</p>
             <div className="flex items-center justify-between gap-5">
-              <span className="inline-flex items-center gap-1.5 text-[#44403c]">
+              <span className="inline-flex items-center gap-1.5 text-[#374151]">
                 <span className="h-2 w-2 rounded-full bg-[#2563eb]" /> Pending
               </span>
-              <span className="font-mono font-bold text-[#161614]">{activePoint.pending}</span>
+              <span className="font-mono font-bold text-[#14161a]">{series[hoverIdx].pending}</span>
             </div>
             <div className="mt-1 flex items-center justify-between gap-5">
-              <span className="inline-flex items-center gap-1.5 text-[#44403c]">
+              <span className="inline-flex items-center gap-1.5 text-[#374151]">
                 <span className="h-2 w-2 rounded-full bg-[#06b6d4]" /> In Progress
               </span>
-              <span className="font-mono font-bold text-[#161614]">{activePoint.inProgress}</span>
+              <span className="font-mono font-bold text-[#14161a]">{series[hoverIdx].inProgress}</span>
             </div>
           </div>
         )}
@@ -351,7 +351,7 @@ export default function AdminOverviewPage() {
           type="button"
           disabled={scanMut.isPending}
           onClick={() => scanMut.mutate()}
-          className="inline-flex items-center gap-1.5 rounded-full bg-[#24221f] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#cf6d39] disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 rounded-full bg-[#121316] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#5a8bd6] disabled:opacity-50"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${scanMut.isPending ? "animate-spin" : ""}`} />
           Run SLA Scan
@@ -363,10 +363,10 @@ export default function AdminOverviewPage() {
           <div className="space-y-4">
             <div className="grid gap-4 md:grid-cols-3">
               {[1, 2, 3].map((i) => (
-                <div key={i} className="h-28 animate-pulse rounded-2xl bg-[#e6dfd4]" />
+                <div key={i} className="h-28 animate-pulse rounded-[22px] bg-white/80" />
               ))}
             </div>
-            <div className="h-64 animate-pulse rounded-2xl bg-[#e6dfd4]" />
+            <div className="h-64 animate-pulse rounded-[22px] bg-white/80" />
           </div>
         )}
 
@@ -382,7 +382,7 @@ export default function AdminOverviewPage() {
                 alertsQ.refetch();
                 grievancesQ.refetch();
               }}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#24221f] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#cf6d39]"
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#121316] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#5a8bd6]"
             >
               <RefreshCw className="h-3.5 w-3.5" />
               Retry
@@ -396,79 +396,79 @@ export default function AdminOverviewPage() {
             <div className="grid gap-3.5 md:grid-cols-3">
               <Link
                 href="/officer/queue"
-                className="rounded-2xl border border-[#e5ded2] bg-white p-5 shadow-xs transition hover:border-[#cf6d39]/60"
+                className="rounded-[22px] bg-white p-5 shadow-[0_2px_14px_rgba(17,24,39,0.035)] transition hover:shadow-[0_6px_22px_rgba(17,24,39,0.06)]"
               >
-                <div className="flex items-center justify-between text-xs font-medium text-[#78716c]">
+                <div className="flex items-center justify-between text-xs font-medium text-[#6e7682]">
                   <span>Total Complaints</span>
-                  <ArrowUpRight className="h-4 w-4 text-[#a8a29e]" />
+                  <ArrowUpRight className="h-4 w-4 text-[#9aa2ae]" />
                 </div>
                 <div className="mt-2.5 flex items-baseline gap-2.5">
-                  <span className="font-mono text-3xl font-bold text-[#161614]">
+                  <span className="text-[32px] font-bold leading-none text-[#14161a]">
                     {o.total_grievances}
                   </span>
-                  <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                  <span className="rounded-full bg-[#e3f5e8] px-2.5 py-0.5 text-[11px] font-semibold text-[#217a3e]">
                     {o.live_grievances} live
                   </span>
                 </div>
-                <div className="mt-3 flex h-2 w-full overflow-hidden rounded-full bg-[#ece5d8]">
+                <div className="mt-3.5 flex h-2 w-full overflow-hidden rounded-full bg-[#edf2fa]">
                   <div
-                    className="h-full bg-[#cf6d39]"
+                    className="h-full rounded-l-full bg-[#8fb3e8]"
                     style={{
                       width: `${o.total_grievances ? (o.open_grievances / o.total_grievances) * 100 : 0}%`,
                     }}
                   />
                   <div
-                    className="h-full bg-emerald-600"
+                    className="h-full rounded-r-full bg-[#e5b3ce]"
                     style={{
                       width: `${o.total_grievances ? (resolvedApprox / o.total_grievances) * 100 : 0}%`,
                     }}
                   />
                 </div>
-                <div className="mt-2 flex items-center gap-4 text-[11px] text-[#78716c]">
+                <div className="mt-2.5 flex items-center gap-4 text-[11px] text-[#6e7682]">
                   <span className="inline-flex items-center gap-1.5">
-                    <span className="h-2 w-2 rounded-full bg-[#cf6d39]" /> {o.open_grievances} open
+                    <span className="h-2 w-2 rounded-full bg-[#8fb3e8]" /> {o.open_grievances} open
                   </span>
                   <span className="inline-flex items-center gap-1.5">
-                    <span className="h-2 w-2 rounded-full bg-emerald-600" /> {resolvedApprox} resolved
+                    <span className="h-2 w-2 rounded-full bg-[#e5b3ce]" /> {resolvedApprox} resolved
                   </span>
                 </div>
               </Link>
 
               <Link
                 href="/officer/queue?status=Pending%20Human%20Review"
-                className="rounded-2xl border border-[#e5ded2] bg-white p-5 shadow-xs transition hover:border-[#cf6d39]/60"
+                className="rounded-[22px] bg-white p-5 shadow-[0_2px_14px_rgba(17,24,39,0.035)] transition hover:shadow-[0_6px_22px_rgba(17,24,39,0.06)]"
               >
-                <div className="flex items-center justify-between text-xs font-medium text-[#78716c]">
+                <div className="flex items-center justify-between text-xs font-medium text-[#6e7682]">
                   <span>Pending Reviews &amp; SLA</span>
-                  <ArrowUpRight className="h-4 w-4 text-[#a8a29e]" />
+                  <ArrowUpRight className="h-4 w-4 text-[#9aa2ae]" />
                 </div>
                 <div className="mt-2.5 flex items-baseline gap-2.5">
-                  <span className="font-mono text-3xl font-bold text-[#cf6d39]">
+                  <span className="text-[32px] font-bold leading-none text-[#14161a]">
                     {o.pending_hitl_approvals}
                   </span>
-                  <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700">
+                  <span className="rounded-full bg-[#f9edf4] px-2.5 py-0.5 text-[11px] font-semibold text-[#9b4875]">
                     {o.sla_alerts_active} SLA alerts
                   </span>
                 </div>
-                <p className="mt-3 text-xs text-[#78716c]">
+                <p className="mt-3.5 text-xs text-[#6e7682]">
                   Policy-gated cases awaiting human review
                 </p>
               </Link>
 
-              <div className="rounded-2xl border border-[#e5ded2] bg-white p-5 shadow-xs">
-                <div className="flex items-center justify-between text-xs font-medium text-[#78716c]">
+              <div className="rounded-[22px] bg-white p-5 shadow-[0_2px_14px_rgba(17,24,39,0.035)]">
+                <div className="flex items-center justify-between text-xs font-medium text-[#6e7682]">
                   <span>Sensitive Protected</span>
-                  <ShieldCheck className="h-4 w-4 text-emerald-600" />
+                  <ShieldCheck className="h-4 w-4 text-[#3fb86a]" />
                 </div>
                 <div className="mt-2.5 flex items-baseline gap-2.5">
-                  <span className="font-mono text-3xl font-bold text-[#161614]">
+                  <span className="text-[32px] font-bold leading-none text-[#f3c44e]">
                     {o.sensitive_cases_total}
                   </span>
-                  <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                  <span className="rounded-full bg-[#fef5dc] px-2.5 py-0.5 text-[11px] font-semibold text-[#a97409]">
                     0 auto-closed
                   </span>
                 </div>
-                <p className="mt-3 text-xs text-[#78716c]">
+                <p className="mt-3.5 text-xs text-[#6e7682]">
                   Identity masking enforced across portals
                 </p>
               </div>
@@ -479,12 +479,12 @@ export default function AdminOverviewPage() {
 
             {/* Middle Row: Capsule Bar Chart + Semi-Circle Gauge */}
             <div className="grid gap-4 lg:grid-cols-12">
-              <div className="rounded-2xl border border-[#e5ded2] bg-white p-5 shadow-xs lg:col-span-8">
+              <div className="rounded-[22px] bg-white p-5 shadow-[0_2px_14px_rgba(17,24,39,0.035)] lg:col-span-8">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-sm font-bold text-[#161614]">Department Workload</h2>
+                  <h2 className="text-sm font-bold text-[#14161a]">Department Workload</h2>
                   <Link
                     href="/admin/departments"
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#b95c2b] hover:underline"
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#4273be] hover:underline"
                   >
                     Open departments <ArrowRight className="h-3.5 w-3.5" />
                   </Link>
@@ -517,25 +517,25 @@ export default function AdminOverviewPage() {
                         className="group relative flex h-full flex-1 flex-col items-center justify-end gap-2 focus:outline-none"
                       >
                         {showTooltip && (
-                          <span className="pointer-events-none absolute -top-8 z-20 whitespace-nowrap rounded-full bg-[#1e1d1a] px-3 py-1 text-[10px] font-bold text-white shadow-md">
+                          <span className="pointer-events-none absolute -top-8 z-20 whitespace-nowrap rounded-full bg-[#121316] px-3 py-1 text-[10px] font-bold text-white shadow-md">
                             {d.department_name} · {d.open_count} open
                           </span>
                         )}
-                        <div className="flex h-full w-full max-w-[52px] items-end rounded-xl bg-[#f3efe8] p-0.5">
+                        <div className="flex h-full w-full max-w-[52px] items-end rounded-2xl bg-[#edf2fa] p-0.5">
                           <div
-                            className={`w-full rounded-[10px] transition-all duration-300 ${
+                            className={`w-full rounded-[14px] transition-all duration-300 ${
                               isSel
-                                ? "bg-[#1e1d1a]"
+                                ? "bg-[#121316]"
                                 : d.sla_breached_count > 0
-                                  ? "bg-[#cf6d39]/80 group-hover:bg-[#cf6d39]"
-                                  : "bg-[#64748b]/70 group-hover:bg-[#64748b]"
+                                  ? "bg-[#e5b3ce] group-hover:bg-[#d79bbd]"
+                                  : "bg-[#8fb3e8] group-hover:bg-[#739ee0]"
                             }`}
                             style={{ height: `${pct}%` }}
                           />
                         </div>
                         <span
                           title={d.department_name}
-                          className="line-clamp-2 min-h-[26px] w-full text-center text-[10px] font-medium leading-tight text-[#57534e]"
+                          className="line-clamp-2 min-h-[26px] w-full text-center text-[10px] font-medium leading-tight text-[#5f6773]"
                         >
                           {shortName}
                         </span>
@@ -545,16 +545,16 @@ export default function AdminOverviewPage() {
                 </div>
               </div>
 
-              <div className="rounded-2xl border border-[#e5ded2] bg-white p-5 shadow-xs lg:col-span-4">
-                <h2 className="text-sm font-bold text-[#161614]">District Breakdown</h2>
+              <div className="rounded-[22px] bg-white p-5 shadow-[0_2px_14px_rgba(17,24,39,0.035)] lg:col-span-4">
+                <h2 className="text-sm font-bold text-[#14161a]">District Breakdown</h2>
                 <div className="mt-2">
                   <OverviewGauge
                     total={o.total_grievances}
                     segments={[
-                      { label: "Resolved", value: resolvedApprox, color: "#15803d" },
-                      { label: "Open", value: o.open_grievances, color: "#cf6d39" },
-                      { label: "Sensitive", value: o.sensitive_cases_total, color: "#e11d48" },
-                      { label: "In Review", value: o.pending_hitl_approvals, color: "#64748b" },
+                      { label: "Resolved", value: resolvedApprox, color: "#8fb3e8" },
+                      { label: "Open", value: o.open_grievances, color: "#d7e3f7" },
+                      { label: "Sensitive", value: o.sensitive_cases_total, color: "#e5b3ce" },
+                      { label: "In Review", value: o.pending_hitl_approvals, color: "#3fb86a" },
                     ]}
                   />
                 </div>
@@ -563,31 +563,31 @@ export default function AdminOverviewPage() {
 
             {/* Bottom Table: Taluka Hotspots + Recent SLA Alerts */}
             <div className="grid gap-4 lg:grid-cols-12">
-              <div className="rounded-2xl border border-[#e5ded2] bg-white p-5 shadow-xs lg:col-span-7">
+              <div className="rounded-[22px] bg-white p-5 shadow-[0_2px_14px_rgba(17,24,39,0.035)] lg:col-span-7">
                 <div className="flex items-center justify-between pb-3">
-                  <h2 className="text-sm font-bold text-[#161614]">Top Areas by Complaints</h2>
+                  <h2 className="text-sm font-bold text-[#14161a]">Top Areas by Complaints</h2>
                   <Link
                     href="/admin/graph"
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#b95c2b] hover:underline"
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#4273be] hover:underline"
                   >
                     Complaint Map <ArrowRight className="h-3.5 w-3.5" />
                   </Link>
                 </div>
                 <table className="w-full border-collapse text-left text-xs">
                   <thead>
-                    <tr className="border-b border-[#ece5d8] text-[11px] font-semibold text-[#78716c]">
+                    <tr className="border-b border-[#edf1f7] text-[11px] font-semibold text-[#6e7682]">
                       <th className="py-2 pr-3">Taluka</th>
                       <th className="py-2 pr-3">Total</th>
                       <th className="py-2 text-right">Open</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#f2ece2]">
+                  <tbody className="divide-y divide-[#f2f5fa]">
                     {o.taluka_hotspots.slice(0, 6).map((t) => (
-                      <tr key={t.taluka} className="hover:bg-[#faf8f4]">
-                        <td className="py-2.5 pr-3 font-semibold text-[#161614]">{t.taluka}</td>
-                        <td className="py-2.5 pr-3 font-mono text-[#57534e]">{t.total_count}</td>
+                      <tr key={t.taluka} className="hover:bg-[#f7f9fc]">
+                        <td className="py-2.5 pr-3 font-semibold text-[#14161a]">{t.taluka}</td>
+                        <td className="py-2.5 pr-3 text-[#5f6773]">{t.total_count}</td>
                         <td className="py-2.5 text-right">
-                          <span className="rounded-full bg-[#fdf3ec] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#b95c2b]">
+                          <span className="rounded-full bg-[#eaf1fb] px-2.5 py-0.5 text-[11px] font-semibold text-[#3b6eb5]">
                             {t.open_count} open
                           </span>
                         </td>
@@ -597,28 +597,28 @@ export default function AdminOverviewPage() {
                 </table>
               </div>
 
-              <div className="rounded-2xl border border-[#e5ded2] bg-white p-5 shadow-xs lg:col-span-5">
+              <div className="rounded-[22px] bg-white p-5 shadow-[0_2px_14px_rgba(17,24,39,0.035)] lg:col-span-5">
                 <div className="flex items-center justify-between pb-3">
-                  <h2 className="text-sm font-bold text-[#161614]">Overdue Alerts</h2>
-                  <span className="rounded-full bg-rose-50 px-2 py-0.5 font-mono text-[10px] font-bold text-rose-700">
+                  <h2 className="text-sm font-bold text-[#14161a]">Overdue Alerts</h2>
+                  <span className="rounded-full bg-[#f9edf4] px-2.5 py-0.5 text-[10px] font-bold text-[#9b4875]">
                     {alertsQ.data?.length ?? 0}
                   </span>
                 </div>
                 <div className="space-y-2">
                   {alertsQ.data && alertsQ.data.length === 0 && (
-                    <p className="text-xs text-[#78716c]">No active SLA alerts right now.</p>
+                    <p className="text-xs text-[#6e7682]">No active SLA alerts right now.</p>
                   )}
                   {alertsQ.data?.slice(0, 4).map((a) => (
                     <Link
                       key={a.id}
                       href={`/officer/grievances/${a.grievance_id}`}
-                      className="block rounded-xl border border-rose-200/70 bg-rose-50/50 p-3 text-xs transition hover:border-rose-300"
+                      className="block rounded-2xl bg-[#f9edf4]/55 p-3.5 text-xs transition hover:bg-[#f9edf4]"
                     >
-                      <div className="flex items-center justify-between font-mono text-[11px] font-bold text-rose-950">
+                      <div className="flex items-center justify-between text-[11px] font-bold text-[#8a3a66]">
                         <span>{a.tracking_code}</span>
                         <span>{Math.round(a.risk_score * 100)}% risk</span>
                       </div>
-                      <p className="mt-1 line-clamp-1 text-[#44403c]">{a.recommended_action}</p>
+                      <p className="mt-1 line-clamp-1 text-[#374151]">{a.recommended_action}</p>
                     </Link>
                   ))}
                 </div>

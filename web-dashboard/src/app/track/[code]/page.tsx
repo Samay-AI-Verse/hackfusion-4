@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import React from "react";
 import Link from "next/link";
@@ -21,7 +21,7 @@ export default function PublicTrackPage() {
     <div className="mx-auto max-w-2xl px-4 py-10">
       <div className="mb-4 flex items-center justify-between">
         <Link href="/" className="text-sm font-medium text-blue-900 hover:underline">
-          ← Back to SamadhanSetu
+          ← Back to JanSparsh
         </Link>
       </div>
 

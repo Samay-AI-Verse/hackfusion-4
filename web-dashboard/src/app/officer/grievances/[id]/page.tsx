@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
@@ -41,12 +41,17 @@ export default function OfficerGrievanceDetailPage() {
     queryKey: ["officer-detail", id],
     queryFn: () => api.getGrievance(id),
     enabled: Boolean(id),
-    staleTime: 15_000,
+    staleTime: 60_000,
   });
   const deptsQ = useQuery({
     queryKey: ["departments-list"],
     queryFn: api.listDepartments,
     staleTime: 5 * 60_000,
+  });
+  const categoriesQ = useQuery({
+    queryKey: ["categories-list"],
+    queryFn: api.listCategories,
+    staleTime: 10 * 60_000,
   });
 
   const deptNameMap = useMemo(() => {
@@ -54,6 +59,14 @@ export default function OfficerGrievanceDetailPage() {
     (deptsQ.data || []).forEach((dept) => m.set(dept.department_id, dept.department_name));
     return m;
   }, [deptsQ.data]);
+
+  const categoryMap = useMemo(() => {
+    const m = new Map<string, { category: string; subcategory: string }>();
+    (categoriesQ.data || []).forEach((c) =>
+      m.set(c.category_id, { category: c.category, subcategory: c.subcategory })
+    );
+    return m;
+  }, [categoriesQ.data]);
 
   const decideMut = useMutation({
     mutationFn: (payload: { approvalId: string; decision: "APPROVE" | "REASSIGN" | "ESCALATE" }) =>
@@ -96,7 +109,7 @@ export default function OfficerGrievanceDetailPage() {
       headerActions={
         <Link
           href="/officer/queue"
-          className="inline-flex items-center gap-1.5 rounded-lg border border-[#d6cfc2] bg-[#faf8f4] px-3 py-1.5 text-xs font-semibold text-[#292524] hover:bg-white"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[#e2e8f0] bg-[#f7f9fc] px-3 py-1.5 text-xs font-semibold text-[#1f2937] hover:bg-white"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
           Back
@@ -137,7 +150,7 @@ export default function OfficerGrievanceDetailPage() {
               </div>
             )}
 
-            <section className="rounded-2xl border border-[#e3dcd0] bg-[#faf8f4] p-6 sm:p-7">
+            <section className="rounded-2xl border border-[#e3dcd0] bg-[#f7f9fc] p-6 sm:p-7">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <StatusBadge status={g.status} />
@@ -147,14 +160,17 @@ export default function OfficerGrievanceDetailPage() {
                     identityHiding={Boolean(g.identity_hiding)}
                   />
                 </div>
-                <span className="font-mono text-xs text-[#78716c]">
+                <span className="font-mono text-xs text-[#6e7682]">
                   {g.tracking_code}
                 </span>
               </div>
 
-              {/* Big clear AI executive summary (auto-generated via backend AI endpoint when short) */}
+              {/* Big clear AI executive summary with Department / Category title header */}
               <AiCaseSummaryCard
                 grievanceId={g.id}
+                title={categoryMap.get(g.category_id)?.subcategory || g.category_id}
+                categoryLabel={categoryMap.get(g.category_id)?.category || null}
+                departmentLabel={deptName || g.department_id}
                 initialSummary={g.ai_summary}
                 normalizedTextEn={d.normalized_text_en}
                 complaintText={d.complaint_text}
@@ -163,17 +179,17 @@ export default function OfficerGrievanceDetailPage() {
               />
 
               {/* Clean key details row */}
-              <div className="mt-6 grid grid-cols-1 gap-4 border-t border-[#e8e1d5] pt-5 text-sm sm:grid-cols-3">
+              <div className="mt-6 grid grid-cols-1 gap-4 border-t border-[#edf1f7] pt-5 text-sm sm:grid-cols-3">
                 <div className="flex items-start gap-2.5">
-                  <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#cf6d39]" />
+                  <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#5a8bd6]" />
                   <div>
-                    <p className="text-xs text-[#78716c]">Location</p>
-                    <p className="font-semibold text-[#161614]">
+                    <p className="text-xs text-[#6e7682]">Location</p>
+                    <p className="font-semibold text-[#14161a]">
                       {g.broad_location_taluka || "—"}
                     </p>
                     {g.broad_location_locality &&
                       g.broad_location_locality !== "Protected Locality" && (
-                        <p className="text-xs text-[#57534e]">
+                        <p className="text-xs text-[#5f6773]">
                           {g.broad_location_locality}
                         </p>
                       )}
@@ -181,25 +197,25 @@ export default function OfficerGrievanceDetailPage() {
                 </div>
 
                 <div className="flex items-start gap-2.5">
-                  <Building2 className="mt-0.5 h-4 w-4 shrink-0 text-[#57534e]" />
+                  <Building2 className="mt-0.5 h-4 w-4 shrink-0 text-[#5f6773]" />
                   <div>
-                    <p className="text-xs text-[#78716c]">Department</p>
-                    <p className="font-semibold text-[#161614]">{deptName || "—"}</p>
+                    <p className="text-xs text-[#6e7682]">Department</p>
+                    <p className="font-semibold text-[#14161a]">{deptName || "—"}</p>
                   </div>
                 </div>
 
                 <div className="flex items-start gap-2.5">
-                  <User className="mt-0.5 h-4 w-4 shrink-0 text-[#57534e]" />
+                  <User className="mt-0.5 h-4 w-4 shrink-0 text-[#5f6773]" />
                   <div>
-                    <p className="text-xs text-[#78716c]">Reported by</p>
-                    <p className="truncate font-semibold text-[#161614]">
+                    <p className="text-xs text-[#6e7682]">Reported by</p>
+                    <p className="truncate font-semibold text-[#14161a]">
                       {g.citizen_display_name || "Citizen"}
                     </p>
                   </div>
                 </div>
               </div>
 
-              <div className="mt-4 flex flex-wrap items-center gap-5 text-xs text-[#78716c]">
+              <div className="mt-4 flex flex-wrap items-center gap-5 text-xs text-[#6e7682]">
                 <span className="inline-flex items-center gap-1.5">
                   <Calendar className="h-3.5 w-3.5" />
                   Submitted {formatSafeDate(d.submission_date || g.created_at)}
@@ -215,7 +231,7 @@ export default function OfficerGrievanceDetailPage() {
                 {attachments.length > 0 ? (
                   <AttachmentGallery attachments={attachments} />
                 ) : (
-                  <div className="rounded-lg border border-dashed border-[#d6cfc2] bg-[#f3efe8]/60 px-4 py-3 text-xs text-[#78716c]">
+                  <div className="rounded-lg border border-dashed border-[#e2e8f0] bg-[#f4f6f9]/60 px-4 py-3 text-xs text-[#6e7682]">
                     No photo evidence attached.
                   </div>
                 )}
@@ -225,22 +241,22 @@ export default function OfficerGrievanceDetailPage() {
             {/* Clean Activity History */}
             {audits.length > 0 && (
               <section className="rounded-2xl border border-[#e3dcd0] bg-white p-5">
-                <h2 className="text-xs font-bold uppercase tracking-wider text-[#78716c]">
+                <h2 className="text-xs font-bold uppercase tracking-wider text-[#6e7682]">
                   Activity History
                 </h2>
                 <div className="mt-3 space-y-2.5">
                   {audits.map((a) => (
                     <div
                       key={a.id}
-                      className="rounded-xl border border-[#ece5d8] bg-[#faf8f4] p-3 text-xs"
+                      className="rounded-xl border border-[#edf1f7] bg-[#f7f9fc] p-3 text-xs"
                     >
-                      <div className="flex items-center justify-between gap-2 font-semibold text-[#161614]">
+                      <div className="flex items-center justify-between gap-2 font-semibold text-[#14161a]">
                         <span>{formatTimelineTitle(a.action_type)}</span>
-                        <span className="text-[10px] font-medium text-[#78716c]">
+                        <span className="text-[10px] font-medium text-[#6e7682]">
                           {formatTimelineActor(a.actor)}
                         </span>
                       </div>
-                      <p className="mt-1 text-[11px] leading-relaxed text-[#57534e]">
+                      <p className="mt-1 text-[11px] leading-relaxed text-[#5f6773]">
                         {formatReasoningSummary(a.reasoning_summary)}
                       </p>
                     </div>
@@ -274,7 +290,7 @@ export default function OfficerGrievanceDetailPage() {
                     suppressHydrationWarning
                     value={overrideDept}
                     onChange={(e) => setOverrideDept(e.target.value)}
-                    className="rounded-lg border border-[#dcc3b2] bg-white px-3 py-2 text-xs text-[#161614] focus:border-[#cf6d39] focus:outline-none"
+                    className="rounded-lg border border-[#dcc3b2] bg-white px-3 py-2 text-xs text-[#14161a] focus:border-[#5a8bd6] focus:outline-none"
                   >
                     <option value="">Keep {deptName}</option>
                     {deptsQ.data?.map((dept) => (
@@ -288,7 +304,7 @@ export default function OfficerGrievanceDetailPage() {
                     value={hitlNotes}
                     onChange={(e) => setHitlNotes(e.target.value)}
                     placeholder="Optional note for department..."
-                    className="rounded-lg border border-[#dcc3b2] bg-white px-3 py-2 text-xs text-[#161614] focus:border-[#cf6d39] focus:outline-none"
+                    className="rounded-lg border border-[#dcc3b2] bg-white px-3 py-2 text-xs text-[#14161a] focus:border-[#5a8bd6] focus:outline-none"
                   />
                 </div>
                 <div className="mt-4 flex flex-wrap gap-2">
@@ -299,7 +315,7 @@ export default function OfficerGrievanceDetailPage() {
                     onClick={() =>
                       decideMut.mutate({ approvalId: d.pending_approval!.id, decision: "APPROVE" })
                     }
-                    className="rounded-lg bg-[#24221f] px-4 py-2 text-xs font-semibold text-white hover:bg-[#cf6d39] disabled:opacity-50"
+                    className="rounded-lg bg-[#121316] px-4 py-2 text-xs font-semibold text-white hover:bg-[#5a8bd6] disabled:opacity-50"
                   >
                     Approve &amp; Send to Department
                   </button>
@@ -310,7 +326,7 @@ export default function OfficerGrievanceDetailPage() {
                     onClick={() =>
                       decideMut.mutate({ approvalId: d.pending_approval!.id, decision: "REASSIGN" })
                     }
-                    className="rounded-lg border border-[#d6cfc2] bg-white px-4 py-2 text-xs font-semibold text-[#292524] disabled:opacity-50"
+                    className="rounded-lg border border-[#e2e8f0] bg-white px-4 py-2 text-xs font-semibold text-[#1f2937] disabled:opacity-50"
                   >
                     Reassign Department
                   </button>
@@ -320,15 +336,15 @@ export default function OfficerGrievanceDetailPage() {
 
             {/* Resolution box ONLY for Department / Officer (not Admin oversight view) */}
             {!isAdmin && (
-              <section className="rounded-xl border border-[#e3dcd0] bg-[#faf8f4] p-5">
-                <h2 className="text-sm font-bold text-[#161614]">Resolution Update</h2>
+              <section className="rounded-xl border border-[#e3dcd0] bg-[#f7f9fc] p-5">
+                <h2 className="text-sm font-bold text-[#14161a]">Resolution Update</h2>
                 <textarea
                   suppressHydrationWarning
                   rows={3}
                   value={resolutionText}
                   onChange={(e) => setResolutionText(e.target.value)}
                   placeholder="Add field inspection notes or proof of resolution..."
-                  className="mt-2.5 w-full rounded-lg border border-[#d6cfc2] bg-white p-3 text-xs text-[#161614] focus:border-[#cf6d39] focus:outline-none"
+                  className="mt-2.5 w-full rounded-lg border border-[#e2e8f0] bg-white p-3 text-xs text-[#14161a] focus:border-[#5a8bd6] focus:outline-none"
                 />
                 <div className="mt-3 flex flex-wrap gap-2">
                   <button
@@ -345,7 +361,7 @@ export default function OfficerGrievanceDetailPage() {
                     type="button"
                     disabled={statusMut.isPending}
                     onClick={() => statusMut.mutate("In Progress")}
-                    className="rounded-lg border border-[#d6cfc2] bg-white px-4 py-2 text-xs font-semibold text-[#292524] hover:border-[#cf6d39] disabled:opacity-50"
+                    className="rounded-lg border border-[#e2e8f0] bg-white px-4 py-2 text-xs font-semibold text-[#1f2937] hover:border-[#5a8bd6] disabled:opacity-50"
                   >
                     Keep In Progress
                   </button>
@@ -366,15 +382,15 @@ export default function OfficerGrievanceDetailPage() {
                     <Link
                       key={dup.grievance_id}
                       href={`/officer/grievances/${dup.grievance_id}`}
-                      className="block rounded-lg border border-[#e3d3c6] bg-white p-3 text-xs transition hover:border-[#cf6d39]"
+                      className="block rounded-lg border border-[#e3d3c6] bg-white p-3 text-xs transition hover:border-[#5a8bd6]"
                     >
-                      <div className="flex justify-between font-semibold text-[#161614]">
+                      <div className="flex justify-between font-semibold text-[#14161a]">
                         <span className="font-mono">{dup.tracking_code}</span>
-                        <span className="text-[#b95c2b]">
+                        <span className="text-[#4273be]">
                           {Math.round(dup.similarity_score * 100)}% match
                         </span>
                       </div>
-                      <p className="mt-0.5 text-[11px] text-[#78716c]">
+                      <p className="mt-0.5 text-[11px] text-[#6e7682]">
                         {dup.broad_location_taluka} · {dup.days_apart}d apart
                       </p>
                     </Link>

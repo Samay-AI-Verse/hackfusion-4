@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import React from "react";
 import Link from "next/link";
@@ -19,7 +19,7 @@ export default function GrievanceDetailError({
       headerActions={
         <Link
           href="/officer/queue"
-          className="inline-flex items-center gap-1.5 rounded-lg border border-[#d6cfc2] bg-[#faf8f4] px-3 py-1.5 text-xs font-semibold text-[#292524] hover:bg-white"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[#e2e8f0] bg-[#f7f9fc] px-3 py-1.5 text-xs font-semibold text-[#1f2937] hover:bg-white"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
           Back to Complaints
@@ -40,14 +40,14 @@ export default function GrievanceDetailError({
           <button
             type="button"
             onClick={() => reset()}
-            className="inline-flex items-center gap-1.5 rounded-full bg-[#24221f] px-4 py-2 text-xs font-semibold text-white hover:bg-[#cf6d39]"
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#121316] px-4 py-2 text-xs font-semibold text-white hover:bg-[#5a8bd6]"
           >
             <RefreshCw className="h-3.5 w-3.5" />
             Try Again
           </button>
           <Link
             href="/officer/queue"
-            className="inline-flex items-center gap-1.5 rounded-full border border-[#d6cfc2] bg-white px-4 py-2 text-xs font-semibold text-[#292524] hover:border-[#cf6d39]"
+            className="inline-flex items-center gap-1.5 rounded-full border border-[#e2e8f0] bg-white px-4 py-2 text-xs font-semibold text-[#1f2937] hover:border-[#5a8bd6]"
           >
             Back to All Complaints
           </Link>

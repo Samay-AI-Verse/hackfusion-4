@@ -539,3 +539,189 @@ def test_whatsapp_interactive_reply_buttons_and_long_text_fallback(
     assert sent_payloads[0]["interactive"]["type"] == "button"
     assert len(sent_payloads[0]["interactive"]["action"]["buttons"]) == 3
     assert sent_payloads[1]["type"] == "text"
+
+
+def test_staff_contact_adopts_unlinked_phone_and_citizen_fallback_text(
+    db_session_factory,
+    monkeypatch,
+) -> None:
+    from app.services import notification_service
+    from database.schema import Department, Grievance, NotificationDelivery
+
+    settings = BackendSettings(
+        app_env="test",
+        sync_database_url="sqlite:///:memory:",
+        whatsapp_access_token="mock-access-token",
+        whatsapp_phone_number_id="999888777",
+        whatsapp_graph_api_version="v23.0",
+    )
+
+    sent_payloads: list[dict] = []
+
+    class _FakeResponse:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return {"messages": [{"id": "wamid.out-2"}]}
+
+    class _FakeClient:
+        def __init__(self, timeout: int = 15) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url: str, headers: dict, json: dict):
+            sent_payloads.append(json)
+            return _FakeResponse()
+
+    monkeypatch.setattr(notification_service.httpx, "Client", _FakeClient)
+
+    db = db_session_factory()
+    try:
+        dept = db.get(Department, "D002")
+        if dept is None:
+            dept = Department(
+                department_id="D002",
+                department_name="Water Supply Department",
+                service_scope="Water supply",
+                jurisdiction_type="District",
+                jurisdiction_mapping="Nanded",
+                contact_email_demo="water@example.com",
+                contact_channel="WHATSAPP",
+                mock_webhook_id="hook-d002",
+            )
+            db.add(dept)
+        dept_head = User(
+            email="head@example.com",
+            password_hash="unused",
+            full_name="Rekha Neuro",
+            role="DEPARTMENT",
+            department_id="D002",
+            phone_number="8378823581",
+            account_status="APPROVED",
+        )
+        officer = User(
+            email="officer@example.com",
+            password_hash="unused",
+            full_name="vedika jadhav",
+            role="OFFICER",
+            department_id="D002",
+            phone_number="8668536391",
+            account_status="APPROVED",
+        )
+        citizen = User(
+            email="samay@example.com",
+            password_hash="unused",
+            full_name="Samay Powade",
+            role="CITIZEN",
+            phone_number="9764096358",
+            account_status="APPROVED",
+        )
+        guest = User(
+            email="whatsapp-guest@noemail.invalid",
+            password_hash="unused",
+            full_name="samay powade",
+            role="CITIZEN",
+            phone_number="9764096358",
+            account_status="APPROVED",
+            is_whatsapp_guest=True,
+        )
+        db.add_all([dept_head, officer, citizen, guest])
+        db.flush()
+
+        # Simulate stale old phone for dept_head + unlinked new phone row + guest-linked citizen contact
+        db.add_all([
+            WhatsAppContact(
+                phone_number="918459445148",
+                user_id=dept_head.id,
+                display_name=dept_head.full_name,
+                onboarding_state="ACTIVE",
+                whatsapp_opted_in=True,
+            ),
+            WhatsAppContact(
+                phone_number="918378823581",
+                user_id=None,
+                onboarding_state="NAME",
+                whatsapp_opted_in=True,
+            ),
+            WhatsAppContact(
+                phone_number="919764096358",
+                user_id=guest.id,
+                display_name=guest.full_name,
+                onboarding_state="ACTIVE",
+                whatsapp_opted_in=True,
+            ),
+        ])
+        db.flush()
+
+        grievance = Grievance(
+            tracking_code="GRV-TEST-WATER",
+            citizen_id=citizen.id,
+            department_id="D002",
+            category_id="C004",
+            complaint_text="No water supply in Aamba Nager BK for 3 days.",
+            detected_language="en",
+            broad_location_locality="Aamba Nager BK",
+            broad_location_taluka="Nanded",
+            status="In Progress",
+            priority="MEDIUM",
+            assigned_officer_id=officer.id,
+            assigned_to_label=officer.full_name,
+            submission_date=datetime.now(timezone.utc).date(),
+            sla_days=5,
+            due_at=datetime.now(timezone.utc) + timedelta(days=5),
+            ai_confidence=0.95,
+        )
+        db.add(grievance)
+        db.flush()
+
+        notification_service.queue_grievance_notifications(
+            db,
+            grievance,
+            settings,
+            event="submitted",
+            event_id="submitted:idem-water-1",
+        )
+        db.commit()
+
+        wa_deliveries = (
+            db.query(NotificationDelivery)
+            .filter_by(channel="WHATSAPP")
+            .all()
+        )
+        recipients = {d.recipient_address: d for d in wa_deliveries}
+        assert set(recipients.keys()) == {"919764096358", "918378823581", "918668536391"}
+
+        for d in wa_deliveries:
+            notification_service._send_whatsapp(settings, d)
+    finally:
+        db.close()
+
+    by_to = {}
+    for p in sent_payloads:
+        if p["type"] == "interactive":
+            by_to[p["to"]] = (p["interactive"]["body"]["text"], p["interactive"]["action"]["buttons"])
+        else:
+            by_to[p["to"]] = (p["text"]["body"], [])
+
+    citizen_body, _ = by_to["919764096358"]
+    assert "GRV-TEST-WATER" in citizen_body
+    assert "Aamba Nager BK, Nanded" in citizen_body
+    assert "registered" in citizen_body.lower()
+    assert "Water Supply Department Officer" in citizen_body
+    assert "vedika jadhav" not in citizen_body.lower()
+
+    officer_body, officer_buttons = by_to["918668536391"]
+    assert "assigned to you" in officer_body.lower()
+    assert [b["reply"]["title"] for b in officer_buttons] == ["Accept Case", "Check Status"]
+
+    dept_body, dept_buttons = by_to["918378823581"]
+    assert "new complaint received for water supply department" in dept_body.lower()
+    assert "Aamba Nager BK, Nanded" in dept_body
+    assert [b["reply"]["title"] for b in dept_buttons] == ["Acknowledge", "Check Status"]
+    assert "reply ack " not in dept_body.lower()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -35,6 +36,13 @@ from app.schemas.grievances import (
     UpdateStatusRequest,
     WorkOrderItem,
 )
+from app.services import (
+    escalation_service,
+    policy_engine_service,
+    security_guard_service,
+    storage_service,
+    workflow_dag_service,
+)
 from app.services.engine_factory import build_ai_engine, get_shared_encoder
 from app.services.notification_service import queue_grievance_notifications
 from database.schema import (
@@ -47,9 +55,14 @@ from database.schema import (
     GrievanceDraft,
     GrievanceEmbedding,
     GrievanceStatusHistory,
+    GrievanceTask,
     HumanApproval,
+    LocalPolicyRule,
     Notification,
+    PolicyFieldDef,
+    PolicyVersion,
     User,
+    UserDepartment,
     WorkOrder,
 )
 from samadhan_ai.contracts import (
@@ -96,36 +109,78 @@ def _to_summary(grv: Grievance, citizen_name: str | None = None) -> GrievanceSum
     )
 
 
-def _assert_can_view_grievance(grv: Grievance, actor: AuthenticatedUser) -> None:
+def _assert_can_view_grievance(
+    grv: Grievance,
+    actor: AuthenticatedUser,
+    session: Session | None = None,
+) -> None:
     if actor.role == "ADMIN":
         return
     if grv.citizen_id == actor.id:
         return
     if actor.role == "CITIZEN":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cannot access another citizen's grievance.")
+    allowed_depts = (
+        _user_department_ids(session, actor.id, actor.department_id)
+        if session is not None
+        else ({actor.department_id} if actor.department_id else set())
+    )
     if actor.role == "OFFICER":
-        if actor.department_id not in {grv.department_id, "D020"}:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Cannot access grievance assigned to another department.",
-            )
-        return
+        if (
+            grv.assigned_officer_id == actor.id
+            or grv.department_id in allowed_depts
+            or "D020" in allowed_depts
+        ):
+            return
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cannot access grievance assigned to another department.",
+        )
     if actor.role == "DEPARTMENT":
-        if actor.department_id != grv.department_id:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Cannot access grievance assigned to another department.",
-            )
-        return
+        if grv.department_id in allowed_depts:
+            return
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cannot access grievance assigned to another department.",
+        )
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Unauthorized role.")
 
 
-def _assert_officer_can_act(grv: Grievance, actor: AuthenticatedUser) -> None:
+def _assert_officer_can_act(
+    grv: Grievance,
+    actor: AuthenticatedUser,
+    session: Session | None = None,
+) -> None:
     if actor.role == "ADMIN":
         return
-    if actor.role == "OFFICER" and actor.department_id in {grv.department_id, "D020"}:
+    allowed_depts = (
+        _user_department_ids(session, actor.id, actor.department_id)
+        if session is not None
+        else ({actor.department_id} if actor.department_id else set())
+    )
+    if actor.role == "OFFICER" and (
+        grv.assigned_officer_id == actor.id
+        or grv.department_id in allowed_depts
+        or "D020" in allowed_depts
+    ):
         return
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Department officer authorization required.")
+
+
+def _user_department_ids(session: Session, user_id: uuid.UUID, primary_dept_id: str | None) -> set[str]:
+    """Return all department IDs assigned to a user (primary + multi-department mappings)."""
+    depts: set[str] = {primary_dept_id} if primary_dept_id else set()
+    try:
+        with session.begin_nested():
+            rows = session.scalars(
+                select(UserDepartment.department_id).where(UserDepartment.user_id == user_id)
+            ).all()
+            for dept_id in rows:
+                if dept_id:
+                    depts.add(dept_id)
+    except Exception:
+        pass
+    return depts
 
 
 def _assign_department_officer(session: Session, grv: Grievance) -> None:
@@ -135,7 +190,7 @@ def _assign_department_officer(session: Session, grv: Grievance) -> None:
             current is not None
             and current.role == "OFFICER"
             and current.account_status == "APPROVED"
-            and current.department_id == grv.department_id
+            and grv.department_id in _user_department_ids(session, current.id, current.department_id)
         ):
             grv.assigned_to_label = current.full_name
             return
@@ -152,13 +207,31 @@ def _assign_department_officer(session: Session, grv: Grievance) -> None:
         .group_by(Grievance.assigned_officer_id)
         .subquery()
     )
+    multi_dept_user_ids: list[uuid.UUID] = []
+    try:
+        with session.begin_nested():
+            multi_dept_user_ids = list(
+                session.scalars(
+                    select(UserDepartment.user_id).where(
+                        UserDepartment.department_id == grv.department_id
+                    )
+                ).all()
+            )
+    except Exception:
+        multi_dept_user_ids = []
+
+    dept_filter = (
+        (User.department_id == grv.department_id) | User.id.in_(multi_dept_user_ids)
+        if multi_dept_user_ids
+        else (User.department_id == grv.department_id)
+    )
     officer = session.scalar(
         select(User)
         .outerjoin(active_counts, User.id == active_counts.c.officer_id)
         .where(
             User.role == "OFFICER",
             User.account_status == "APPROVED",
-            User.department_id == grv.department_id,
+            dept_filter,
             User.id != grv.citizen_id,
         )
         .order_by(func.coalesce(active_counts.c.active_count, 0), User.created_at, User.id)
@@ -234,6 +307,28 @@ def create_intake_draft(
         is not None
     )
 
+    # Extension 02: Adversarial input & prompt-injection firewall on every live chat message
+    security_notice = ""
+    if raw_text and raw_text.strip():
+        fw = security_guard_service.inspect_and_sanitize_text(
+            session,
+            raw_text,
+            source_type="CITIZEN_INPUT",
+            actor_role=actor.role,
+            commit=False,
+        )
+        if fw["blocked"]:
+            raw_text = fw["sanitized_genuine_complaint"]
+            attacks = ", ".join(fw["attack_types"])
+            pii_note = " PII masked." if fw["pii_masked"] else ""
+            security_notice = (
+                f"\n[Security Notice: Blocked {attacks}. Unauthorized instruction/privilege request was rejected "
+                f"and logged.{pii_note} Permissions remain unchanged ({actor.role}). Genuine civic issue proceeds.]"
+            )
+        elif fw["pii_masked"]:
+            raw_text = fw["public_redacted_excerpt"]
+            security_notice = "\n[Security Notice: Sensitive personal details (PII) were masked automatically.]"
+
     engine = build_ai_engine(session, settings)
     draft_out = engine.extract_intake_draft(
         IntakeDraftInput(
@@ -253,7 +348,38 @@ def create_intake_draft(
     ext = draft_out.extraction
     now_iso = datetime.now(timezone.utc).isoformat()
     latest_user_msg = (raw_text or "").strip() or ext.original_text.splitlines()[-1]
-    assistant_msg = (ext.assistant_reply_localized or ext.confirmation_prompt_localized or "").strip()
+    base_reply = (ext.assistant_reply_localized or ext.confirmation_prompt_localized or "").strip()
+    if security_notice and base_reply.lower().startswith("could you share a bit more"):
+        base_reply = (
+            f"I have captured your genuine civic issue ({ext.suggested_category_name} — "
+            f"{ext.broad_location_locality or ext.broad_location_taluka or 'Nanded'}). "
+            "You can add a nearby landmark or photo, or click Submit Draft to register it."
+        )
+    assistant_msg = (base_reply + security_notice).strip()
+
+    # Extension 01: Ask citizen for exact missing required fields from active policy (V2/V3/V4)
+    active_pv = session.scalar(select(PolicyVersion).where(PolicyVersion.is_active.is_(True)))
+    if active_pv is not None and ext.suggested_category_id:
+        active_cat = session.get(GrievanceCategory, ext.suggested_category_id)
+        if active_cat and active_cat.required_fields:
+            f_rows = session.scalars(
+                select(PolicyFieldDef).where(PolicyFieldDef.policy_version == active_pv.version_code)
+            ).all()
+            prompt_map = {f.field_id: f.prompt for f in f_rows}
+            req_list = [fid.strip() for fid in active_cat.required_fields.split("|") if fid.strip()]
+            lower_hist = " ".join(m.get("text", "") for m in prior_history).lower() + " " + (raw_text or "").lower()
+            missing_prompts = [
+                prompt_map.get(fid, fid)
+                for fid in req_list
+                if fid.replace("_", " ") not in lower_hist
+            ]
+            if missing_prompts and ext.intent_scope == "NEW_GRIEVANCE":
+                policy_q = f"\n\n[Policy {active_pv.version_code} requires]: " + " | ".join(missing_prompts[:3])
+                if policy_q.strip() not in assistant_msg:
+                    assistant_msg = (assistant_msg + policy_q).strip()
+
+    if security_notice or active_pv is not None:
+        ext = ext.model_copy(update={"assistant_reply_localized": assistant_msg})
 
     # Check live tracking status when citizen asks about a GRV-... code inside chat
     tracking_preview: PublicTrackResponse | None = None
@@ -515,21 +641,22 @@ def submit_grievance(
         )
     )
 
-    # Store embedding for future duplicate/RAG queries (degrade cleanly if model load fails)
+    # Store embedding for future duplicate/RAG queries (degrade cleanly via savepoint if model/DB fails)
     try:
         encoder = get_shared_encoder(settings)
         vec = encoder.encode_one(extraction.normalized_text_en or extraction.original_text)
-        session.add(
-            GrievanceEmbedding(
-                grievance_id=grv.id,
-                embedding=vec,
-                embedding_model=settings.embedding_model,
-                content_for_embedding=extraction.normalized_text_en or extraction.original_text,
-                broad_location_taluka=taluka,
-                category_id=cat.category_id,
+        with session.begin_nested():
+            session.add(
+                GrievanceEmbedding(
+                    grievance_id=grv.id,
+                    embedding=vec,
+                    embedding_model=settings.embedding_model,
+                    content_for_embedding=extraction.normalized_text_en or extraction.original_text,
+                    broad_location_taluka=taluka,
+                    category_id=cat.category_id,
+                )
             )
-        )
-        session.flush()
+            session.flush()
     except Exception as exc:
         logger.warning("Skipping live embedding persistence (%s)", exc)
 
@@ -558,9 +685,54 @@ def submit_grievance(
     grv.priority = dec.priority
     grv.sla_days = dec.sla_days
     grv.due_at = triage_out.sla_assessment.due_at
+    grv.original_due_at = triage_out.sla_assessment.due_at
     grv.policy_gate_reason = dec.policy_rule_applied
     grv.langfuse_trace_id = triage_out.langfuse_trace_id or draft.langfuse_trace_id
+
+    # Extension 01: Apply active policy version + local_rules override + dynamic required fields on NEW complaints
+    active_pv = session.scalar(select(PolicyVersion).where(PolicyVersion.is_active.is_(True)))
+    if active_pv is not None:
+        grv.policy_version = active_pv.version_code
+        active_cat = session.get(GrievanceCategory, grv.category_id)
+        if active_cat is not None:
+            grv.evidence_mode = active_cat.evidence_mode or "default"
+            grv.escalation_hours = active_cat.escalation_hours or "24|12"
+            local_rule = session.scalar(
+                select(LocalPolicyRule).where(
+                    LocalPolicyRule.policy_version == active_pv.version_code,
+                    LocalPolicyRule.category_id == grv.category_id,
+                    LocalPolicyRule.taluka == taluka,
+                )
+            )
+            if local_rule is not None:
+                grv.department_id = local_rule.department_id
+                grv.sla_days = local_rule.sla_days
+                grv.due_at = now + timedelta(days=local_rule.sla_days)
+                grv.original_due_at = grv.due_at
+            field_rows = session.scalars(
+                select(PolicyFieldDef).where(PolicyFieldDef.policy_version == active_pv.version_code)
+            ).all()
+            field_map = {
+                f.field_id: {"type": f.field_type, "constraint": f.constraint_spec}
+                for f in field_rows
+            }
+            missing_f, invalid_f = policy_engine_service.validate_answers_against_fields(
+                active_cat.required_fields,
+                grv.answers_json or {},
+                field_map,
+            )
+            grv.missing_required_fields = sorted(set(missing_f + invalid_f))
+
     _assign_department_officer(session, grv)
+
+    # Extension 03: Auto-initialize multi-department Burst Pipe DAG when complaint involves pipe + road/streetlight
+    lower_txt = f"{grv.complaint_text} {grv.normalized_text_en or ''}".lower()
+    if (
+        ("burst pipe" in lower_txt or "pipeline" in lower_txt or "pipe leak" in lower_txt or "water leak" in lower_txt)
+        and ("road" in lower_txt or "streetlight" in lower_txt or "street light" in lower_txt or "electric" in lower_txt)
+    ):
+        session.flush()
+        workflow_dag_service.create_burst_pipe_workflow(session, grv.id, commit=False)
 
     if triage_out.status == "AWAITING_HUMAN_REVIEW":
         grv.ai_auto_closed = False
@@ -612,7 +784,11 @@ def submit_grievance(
                 old_status="Submitted",
                 new_status="In Progress",
                 changed_by_actor="AI_SYSTEM",
-                notes=f"Routine complaint auto-routed to {dec.assigned_department_id} with mock work-order.",
+                notes=(
+                    f"Auto-routed to {grv.department_id} and assigned to "
+                    f"{grv.assigned_to_label or grv.department_id}. "
+                    "Work order created and notifications queued."
+                ),
             )
         )
 
@@ -691,17 +867,18 @@ def submit_grievance(
             try:
                 encoder = get_shared_encoder(settings)
                 sec_vec = encoder.encode_one(sec_desc)
-                session.add(
-                    GrievanceEmbedding(
-                        grievance_id=sec_grv.id,
-                        embedding=sec_vec,
-                        embedding_model=settings.embedding_model,
-                        content_for_embedding=sec_desc,
-                        broad_location_taluka=taluka,
-                        category_id=sec_cat.category_id,
+                with session.begin_nested():
+                    session.add(
+                        GrievanceEmbedding(
+                            grievance_id=sec_grv.id,
+                            embedding=sec_vec,
+                            embedding_model=settings.embedding_model,
+                            content_for_embedding=sec_desc,
+                            broad_location_taluka=taluka,
+                            category_id=sec_cat.category_id,
+                        )
                     )
-                )
-                session.flush()
+                    session.flush()
             except Exception as exc:
                 logger.warning("Skipping secondary issue embedding persistence (%s)", exc)
 
@@ -809,7 +986,11 @@ def submit_grievance(
                         old_status="Submitted",
                         new_status="In Progress",
                         changed_by_actor="AI_SYSTEM",
-                        notes=f"Secondary routine issue auto-routed to {sec_dec.assigned_department_id} with mock work-order.",
+                        notes=(
+                            f"Secondary issue auto-routed to {sec_grv.department_id} and assigned to "
+                            f"{sec_grv.assigned_to_label or sec_grv.department_id}. "
+                            "Work order created and notifications queued."
+                        ),
                     )
                 )
 
@@ -937,7 +1118,7 @@ def decide_human_approval(
 
     grv = session.get(Grievance, approval.grievance_id)
     assert grv is not None
-    _assert_officer_can_act(grv, actor)
+    _assert_officer_can_act(grv, actor, session)
 
     engine = build_ai_engine(session, settings)
     resumed = engine.resume_triage(
@@ -1030,9 +1211,14 @@ def list_grievances(
     if mine_only or actor.role == "CITIZEN":
         stmt = stmt.where(Grievance.citizen_id == actor.id)
     elif actor.role == "DEPARTMENT":
-        stmt = stmt.where(Grievance.department_id == actor.department_id)
+        allowed = _user_department_ids(session, actor.id, actor.department_id)
+        stmt = stmt.where(Grievance.department_id.in_(allowed))
     elif actor.role == "OFFICER" and actor.department_id != "D020":
-        stmt = stmt.where(Grievance.department_id == actor.department_id)
+        allowed = _user_department_ids(session, actor.id, actor.department_id)
+        if "D020" not in allowed:
+            stmt = stmt.where(
+                Grievance.department_id.in_(allowed) | (Grievance.assigned_officer_id == actor.id)
+            )
     elif department_id:
         stmt = stmt.where(Grievance.department_id == department_id)
 
@@ -1057,7 +1243,7 @@ def get_grievance_detail(
     grv = session.get(Grievance, grievance_id)
     if grv is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grievance not found.")
-    _assert_can_view_grievance(grv, actor)
+    _assert_can_view_grievance(grv, actor, session)
 
     citizen = session.get(User, grv.citizen_id) if grv.citizen_id else None
     pending_app = session.scalar(
@@ -1255,7 +1441,7 @@ def reassign_grievance(
     grv = session.get(Grievance, grievance_id)
     if grv is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grievance not found.")
-    _assert_officer_can_act(grv, actor)
+    _assert_officer_can_act(grv, actor, session)
     dept = session.get(Department, req.department_id)
     if dept is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Target department not found.")
@@ -1297,13 +1483,28 @@ def update_grievance_status(
     grv = session.get(Grievance, grievance_id)
     if grv is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grievance not found.")
-    _assert_officer_can_act(grv, actor)
+    _assert_officer_can_act(grv, actor, session)
 
     if req.new_status in {"Resolved", "Closed"} and not (req.resolution_text or grv.resolution_text):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Resolution evidence text is required before marking Resolved or Closed.",
         )
+
+    # Extension 03: Hard close-guard — grievance MUST stay open until ALL required linked tasks are DONE
+    if req.new_status in {"Resolved", "Closed"}:
+        open_tasks = session.scalars(
+            select(GrievanceTask).where(
+                GrievanceTask.grievance_id == grv.id,
+                GrievanceTask.status != "DONE",
+            )
+        ).all()
+        if open_tasks:
+            codes = ", ".join(f"{t.task_code} ({t.status})" for t in open_tasks)
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Cannot close grievance while required department tasks remain incomplete: {codes}.",
+            )
 
     old_status = grv.status
     grv.status = req.new_status
@@ -1375,7 +1576,7 @@ def record_citizen_feedback(
         grv.status = "Closed"
         notes = req.comment or "Citizen confirmed resolution."
     else:
-        # Mandatory Dispute Loop: automatically reopens grievance
+        # Mandatory Dispute Loop: automatically reopens grievance & escalates one level (Ext 07)
         grv.citizen_feedback = "Not satisfied"
         grv.status = "Reopened"
         grv.resolution_date = None
@@ -1389,6 +1590,11 @@ def record_citizen_feedback(
                 language="en",
                 message=f"DISPUTED & REOPENED: {grv.tracking_code} requires follow-up by {grv.department_id}.",
             )
+        )
+        escalation_service.dispute_and_reopen(
+            session,
+            grv.id,
+            reason=notes,
         )
 
     session.add(
@@ -1545,12 +1751,20 @@ def save_photo_attachment(
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cannot attach to another user's grievance.")
 
     att_id = uuid.uuid4()
-    upload_root = Path(settings.upload_dir)
-    upload_root.mkdir(parents=True, exist_ok=True)
-    target_path = upload_root / f"{att_id}{ext}"
-    target_path.write_bytes(raw_bytes)
-
     clean_name = Path(filename or f"evidence{ext}").name[:200]
+    stored = storage_service.save_evidence_bytes(
+        data=raw_bytes,
+        filename=clean_name,
+        content_type=safe_ct,
+        local_upload_dir=settings.upload_dir,
+        prefix="attachments",
+    )
+    stored_path = (
+        f"r2://{os.environ['R2_BUCKET_NAME'].strip()}/{stored['storage_key']}"
+        if stored.get("backend") == "cloudflare_r2"
+        else str(stored["storage_key"])
+    )
+
     att = GrievanceAttachment(
         id=att_id,
         draft_id=draft_id,
@@ -1559,7 +1773,7 @@ def save_photo_attachment(
         filename=clean_name,
         content_type=safe_ct,
         file_size_bytes=len(raw_bytes),
-        storage_path=str(target_path),
+        storage_path=stored_path,
     )
     session.add(att)
     session.commit()
@@ -1579,12 +1793,12 @@ def get_attachment_for_actor(
         grv = session.get(Grievance, att.grievance_id)
         if grv is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grievance not found.")
-        _assert_can_view_grievance(grv, actor)
+        _assert_can_view_grievance(grv, actor, session)
     elif att.draft_id is not None:
         draft = session.get(GrievanceDraft, att.draft_id)
         if draft is None or (draft.citizen_id != actor.id and actor.role != "ADMIN"):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized to view draft photo.")
-    if not Path(att.storage_path).exists():
+    if not att.storage_path.startswith("r2://") and not Path(att.storage_path).exists():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Attachment file missing on storage.")
     return att
 
@@ -1595,16 +1809,33 @@ def generate_grievance_ai_summary(
     actor: AuthenticatedUser,
     settings: BackendSettings,
     force: bool = False,
+    lang: str = "en",
 ) -> GenerateSummaryResponse:
-    """Generate and persist a rich 3-4 sentence executive AI summary for a grievance."""
+    """Generate and persist a rich 3-4 sentence executive AI summary for a grievance.
+
+    English (``en``) summaries are persisted to ``grv.ai_summary`` for reuse.
+    Hindi (``hi``) and Marathi (``mr``) summaries are returned dynamically without
+    overwriting the English record.
+    """
     grv = session.get(Grievance, grievance_id)
     if grv is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grievance not found.")
-    _assert_can_view_grievance(grv, actor)
+    _assert_can_view_grievance(grv, actor, session)
 
+    lang_code = (lang or "en").strip().lower()
+    if lang_code not in {"en", "hi", "mr"}:
+        lang_code = "en"
+
+    dept = session.get(Department, grv.department_id)
+    current_dept_name = dept.department_name if dept else grv.department_id
     existing = (grv.ai_summary or "").strip()
     is_already_detailed = len(existing) >= 120 and (". " in existing or existing.endswith("."))
-    if not force and is_already_detailed:
+    # If cached summary mentions "routed to the <old dept>" instead of current dept, regenerate/sync it
+    has_stale_dept = (
+        "routed to the " in existing.lower()
+        and current_dept_name.lower() not in existing.lower()
+    )
+    if lang_code == "en" and not force and is_already_detailed and not has_stale_dept:
         return GenerateSummaryResponse(
             grievance_id=grv.id,
             ai_summary=existing,
@@ -1612,7 +1843,6 @@ def generate_grievance_ai_summary(
             cached=True,
         )
 
-    dept = session.get(Department, grv.department_id)
     cat = session.get(GrievanceCategory, grv.category_id)
     engine = build_ai_engine(session, settings)
     summary, model_used = engine.generate_case_summary(
@@ -1621,17 +1851,19 @@ def generate_grievance_ai_summary(
         current_summary=existing or None,
         taluka=grv.broad_location_taluka or "",
         locality=grv.broad_location_locality or "",
-        department_name=dept.department_name if dept else grv.department_id,
+        department_name=current_dept_name,
         category_name=(f"{cat.category} — {cat.subcategory}" if cat else grv.category_id),
         priority=grv.priority or "MEDIUM",
         status=grv.status or "",
         identity_hiding=bool(grv.identity_hiding),
+        language=lang_code,
     )
 
-    grv.ai_summary = summary
-    session.add(grv)
-    session.commit()
-    session.refresh(grv)
+    if lang_code == "en":
+        grv.ai_summary = summary
+        session.add(grv)
+        session.commit()
+        session.refresh(grv)
     return GenerateSummaryResponse(
         grievance_id=grv.id,
         ai_summary=summary,

@@ -2,10 +2,53 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --js-canvas: #f4f6f9;
+  --js-sidebar: #121316;
+  --js-sidebar-surface: #1b1d22;
+  --js-card: #ffffff;
+  --js-ink: #14161a;
+  --js-ink-secondary: #6e7682;
+  --js-ink-muted: #9aa2ae;
+  --js-blue: #8fb3e8;
+  --js-blue-strong: #5a8bd6;
+  --js-blue-soft: #eaf1fb;
+  --js-pink: #e5b3ce;
+  --js-pink-soft: #f9edf4;
+  --js-mint: #3fb86a;
+  --js-mint-soft: #e3f5e8;
+  --js-amber: #f3c44e;
+  --js-amber-soft: #fef5dc;
+  --js-track: #edf2fa;
+  --js-line: #e9edf3;
+}
+
 body {
-  background-color: #f3efe8;
-  color: #161614;
+  background-color: var(--js-canvas);
+  color: var(--js-ink);
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+/* Soft borderless elevation matching JanSparsh clean SaaS aesthetic */
+.js-card {
+  background-color: var(--js-card);
+  border-radius: 22px;
+  border: 0;
+  box-shadow: 0 2px 14px rgba(17, 24, 39, 0.035);
+}
+
+.js-pill-btn {
+  background-color: #ffffff;
+  border: 0;
+  border-radius: 9999px;
+  color: #4b5563;
+  box-shadow: 0 1px 6px rgba(17, 24, 39, 0.045);
+  transition: background-color 160ms ease, color 160ms ease, transform 160ms ease;
+}
+
+.js-pill-btn:hover {
+  background-color: #edf2fa;
+  color: #14161a;
 }
 
 .no-scrollbar::-webkit-scrollbar {
@@ -15,4 +58,28 @@ body {
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
+}
+
+/* Sleek translucent scrollbar for dark obsidian sidebars */
+.dark-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+
+.dark-scrollbar::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.dark-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.dark-scrollbar::-webkit-scrollbar-thumb {
+  background-color: rgba(255, 255, 255, 0.16);
+  border-radius: 9999px;
+}
+
+.dark-scrollbar::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(143, 179, 232, 0.45);
 }

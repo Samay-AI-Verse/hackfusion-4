@@ -211,7 +211,8 @@ def _message_content(message: dict[str, Any]) -> tuple[str | None, str]:
             for key in ("button_reply", "list_reply"):
                 reply = interactive.get(key)
                 if isinstance(reply, dict):
-                    value = reply.get("title") or reply.get("id")
+                    # Prefer button/list reply id so action payloads (ACCEPT <token>, ACK <token>, STATUS <code>) are preserved.
+                    value = reply.get("id") or reply.get("title")
                     if value:
                         return str(value)[:4000], message_type
     if message_type == "button":

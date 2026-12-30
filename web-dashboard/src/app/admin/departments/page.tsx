@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { AdminShell } from "@/components/AdminShell";
+import { MonthlyDailyLineChart } from "@/components/MonthlyDailyLineChart";
 import { PriorityBadge, StatusBadge } from "@/components/Badges";
 import type { DepartmentManagementSummary } from "@/types/api";
 
@@ -82,7 +83,7 @@ function SemiGauge({
         <path
           d="M 26 90 A 64 64 0 0 1 154 90"
           fill="none"
-          stroke="#ece5d8"
+          stroke="#edf1f7"
           strokeWidth="14"
           strokeLinecap="round"
         />
@@ -108,12 +109,12 @@ function SemiGauge({
           x="90"
           y="74"
           textAnchor="middle"
-          fill="#161614"
+          fill="#14161a"
           className="font-mono text-[26px] font-bold"
         >
           {total}
         </text>
-        <text x="90" y="92" textAnchor="middle" fill="#78716c" fontSize="11">
+        <text x="90" y="92" textAnchor="middle" fill="#6e7682" fontSize="11">
           Total cases
         </text>
       </svg>
@@ -121,11 +122,11 @@ function SemiGauge({
       <div className="mt-3 w-full space-y-1.5 text-xs">
         {segments.map((seg) => (
           <div key={seg.label} className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-2 text-[#57534e]">
+            <span className="inline-flex items-center gap-2 text-[#5f6773]">
               <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: seg.color }} />
               {seg.label}
             </span>
-            <span className="font-mono font-bold text-[#161614]">{seg.value}</span>
+            <span className="font-mono font-bold text-[#14161a]">{seg.value}</span>
           </div>
         ))}
       </div>
@@ -137,6 +138,7 @@ export default function DepartmentsManagementPage() {
   const [search, setSearch] = useState("");
   const [selectedDeptId, setSelectedDeptId] = useState<string | null>(null);
   const [activeMonthIdx, setActiveMonthIdx] = useState<number | null>(null);
+  const [drilledMonthKey, setDrilledMonthKey] = useState<string | null>(null);
   const [chartMetric, setChartMetric] = useState<"assigned" | "resolved">("assigned");
   const [tableTab, setTableTab] = useState<"complaints" | "talukas" | "staff">("complaints");
   const [showCreate, setShowCreate] = useState(false);
@@ -207,6 +209,18 @@ export default function DepartmentsManagementPage() {
     staleTime: 60_000,
   });
 
+  const deptGrievancesQ = useQuery({
+    queryKey: ["department-grievances-trend", activeId],
+    queryFn: () => {
+      const p = new URLSearchParams();
+      if (activeId) p.set("department_id", activeId);
+      p.set("limit", "200");
+      return api.listGrievances(p);
+    },
+    enabled: Boolean(activeId && drilledMonthKey),
+    staleTime: 60_000,
+  });
+
   const d = detailQ.data;
   const trends = d?.monthly_trends || [];
   const maxTrend = Math.max(
@@ -223,20 +237,20 @@ export default function DepartmentsManagementPage() {
     <div className="flex h-full flex-col overflow-hidden">
       <div className="p-3.5 pb-2.5">
         <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#8e887f]" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#8b93a1]" />
           <input
             suppressHydrationWarning
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search department..."
-            className="w-full rounded-full border border-white/10 bg-[#2a2824] py-2 pl-9 pr-3 text-xs text-white placeholder:text-[#8e887f] focus:border-[#cf6d39] focus:outline-none"
+            className="w-full rounded-full bg-white/[0.07] py-2 pl-9 pr-3 text-xs text-white placeholder:text-[#8b93a1] transition focus:bg-white/[0.11] focus:outline-none"
           />
         </div>
 
         <div className="mt-2.5 flex items-center justify-between gap-2">
-          <div className="flex flex-1 items-center justify-between rounded-xl bg-[#2a2824] px-3 py-2">
-            <span className="text-xs font-medium text-[#d6d1c8]">
-              <span className="mr-1.5 font-mono text-sm font-bold text-[#f2aa82]">
+          <div className="flex flex-1 items-center justify-between rounded-xl bg-white/[0.06] px-3 py-2">
+            <span className="text-xs font-medium text-[#c5cbd6]">
+              <span className="mr-1.5 font-mono text-sm font-bold text-[#8fb3e8]">
                 {filtered.length}
               </span>
               Depts
@@ -249,7 +263,7 @@ export default function DepartmentsManagementPage() {
               setCreateErr(null);
               setShowCreate(true);
             }}
-            className="inline-flex h-[36px] shrink-0 items-center gap-1 rounded-xl bg-[#cf6d39] px-3 text-xs font-semibold text-white transition hover:bg-[#b95c2b]"
+            className="inline-flex h-[36px] shrink-0 items-center gap-1 rounded-xl bg-[#8fb3e8] px-3 text-xs font-semibold text-[#121316] transition hover:bg-[#a6c4ee]"
           >
             <Plus className="h-3.5 w-3.5" />
             New
@@ -257,11 +271,12 @@ export default function DepartmentsManagementPage() {
         </div>
       </div>
 
-      <div className="no-scrollbar flex-1 divide-y divide-white/[0.06] overflow-y-auto px-2.5 pb-3">
+      {/* Seamless borderless list (matching reference dark sidebar — no bottom dividers, no blue box outline) */}
+      <div className="dark-scrollbar flex-1 space-y-1 overflow-y-auto px-2.5 pb-3 pt-1">
         {listQ.isLoading && (
           <div className="space-y-2 p-2">
             {[1, 2, 3, 4, 5].map((i) => (
-              <div key={i} className="h-12 animate-pulse rounded-xl bg-white/5" />
+              <div key={i} className="h-12 animate-pulse rounded-xl bg-white/[0.06]" />
             ))}
           </div>
         )}
@@ -270,43 +285,53 @@ export default function DepartmentsManagementPage() {
           const isAct = item.department_id === activeId;
           const { Icon: DeptIcon, tone } = getDeptIcon(item.department_name);
           return (
-            <div key={item.department_id} className="py-1">
-              <button
-                suppressHydrationWarning
-                type="button"
-                title={item.department_name}
-                onClick={() => {
-                  setSelectedDeptId(item.department_id);
-                  setActiveMonthIdx(null);
-                }}
-                className={`flex w-full items-center gap-3 rounded-xl px-2.5 py-2.5 text-left transition ${
-                  isAct ? "bg-[#352f29] ring-1 ring-[#cf6d39]/50" : "hover:bg-white/[0.05]"
+            <button
+              key={item.department_id}
+              suppressHydrationWarning
+              type="button"
+              title={item.department_name}
+              onClick={() => {
+                setSelectedDeptId(item.department_id);
+                setDrilledMonthKey(null);
+                setActiveMonthIdx(null);
+              }}
+              className={`flex w-full items-center gap-3 rounded-2xl px-2.5 py-2.5 text-left transition-all duration-200 ${
+                isAct
+                  ? "bg-white/[0.11] text-white"
+                  : "hover:bg-white/[0.05]"
+              }`}
+            >
+              <span
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition ${
+                  isAct
+                    ? "bg-[#8fb3e8]/20 text-[#8fb3e8]"
+                    : `bg-white/[0.05] ${tone.replace(/border-\S+/g, "")}`
                 }`}
               >
-                <span
-                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border bg-transparent ${
-                    isAct ? "border-[#cf6d39] text-[#cf6d39]" : tone
+                <DeptIcon className="h-4 w-4" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p
+                  className={`line-clamp-2 text-[12.5px] font-semibold leading-snug ${
+                    isAct ? "text-white" : "text-[#d4d8e0]"
                   }`}
                 >
-                  <DeptIcon className="h-4 w-4" />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p
-                    className={`line-clamp-2 text-xs font-semibold leading-snug ${
-                      isAct ? "text-white" : "text-[#e8e3da]"
-                    }`}
-                  >
-                    {item.department_name}
-                  </p>
-                  <p className="mt-0.5 truncate text-[10px] text-[#9c958c]">
-                    {item.department_head?.full_name || "No head assigned"}
-                  </p>
-                </div>
-                <span className="shrink-0 rounded-full bg-white/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#e8e3da]">
-                  {item.active_cases}
-                </span>
-              </button>
-            </div>
+                  {item.department_name}
+                </p>
+                <p className={`mt-0.5 truncate text-[10.5px] ${isAct ? "text-[#9ca3af]" : "text-[#7c8491]"}`}>
+                  {item.department_head?.full_name || "No head assigned"}
+                </p>
+              </div>
+              <span
+                className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-bold transition ${
+                  isAct
+                    ? "bg-[#8fb3e8] text-[#121316]"
+                    : "bg-white/[0.08] text-[#c5cbd6]"
+                }`}
+              >
+                {item.active_cases}
+              </span>
+            </button>
           );
         })}
       </div>
@@ -327,9 +352,10 @@ export default function DepartmentsManagementPage() {
             value={activeId || ""}
             onChange={(e) => {
               setSelectedDeptId(e.target.value);
+              setDrilledMonthKey(null);
               setActiveMonthIdx(null);
             }}
-            className="w-full rounded-full border border-[#d6cfc2] bg-white px-4 py-2 text-xs font-semibold text-[#161614]"
+            className="w-full rounded-full border border-[#e2e8f0] bg-white px-4 py-2 text-xs font-semibold text-[#14161a]"
           >
             {filtered.map((item) => (
               <option key={item.department_id} value={item.department_id}>
@@ -346,7 +372,7 @@ export default function DepartmentsManagementPage() {
               suppressHydrationWarning
               type="button"
               onClick={() => listQ.refetch()}
-              className="rounded-full bg-[#24221f] px-3 py-1 font-semibold text-white hover:bg-[#cf6d39]"
+              className="rounded-full bg-[#121316] px-3 py-1 font-semibold text-white hover:bg-[#5a8bd6]"
             >
               Retry
             </button>
@@ -360,7 +386,7 @@ export default function DepartmentsManagementPage() {
               suppressHydrationWarning
               type="button"
               onClick={() => detailQ.refetch()}
-              className="rounded-full bg-[#24221f] px-3 py-1 font-semibold text-white hover:bg-[#cf6d39]"
+              className="rounded-full bg-[#121316] px-3 py-1 font-semibold text-white hover:bg-[#5a8bd6]"
             >
               Retry
             </button>
@@ -369,15 +395,15 @@ export default function DepartmentsManagementPage() {
 
         {!d && (detailQ.isLoading || listQ.isLoading) && (
           <div className="space-y-4">
-            <div className="h-12 w-64 animate-pulse rounded-xl bg-[#e6dfd4]" />
+            <div className="h-12 w-64 animate-pulse rounded-xl bg-white/80" />
             <div className="grid gap-4 md:grid-cols-3">
               {[1, 2, 3].map((i) => (
-                <div key={i} className="h-28 animate-pulse rounded-2xl bg-[#e6dfd4]" />
+                <div key={i} className="h-28 animate-pulse rounded-[22px] bg-white/80" />
               ))}
             </div>
             <div className="grid gap-4 lg:grid-cols-12">
-              <div className="h-72 animate-pulse rounded-2xl bg-[#e6dfd4] lg:col-span-8" />
-              <div className="h-72 animate-pulse rounded-2xl bg-[#e6dfd4] lg:col-span-4" />
+              <div className="h-72 animate-pulse rounded-[22px] bg-white/80 lg:col-span-8" />
+              <div className="h-72 animate-pulse rounded-[22px] bg-white/80 lg:col-span-4" />
             </div>
           </div>
         )}
@@ -388,16 +414,16 @@ export default function DepartmentsManagementPage() {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="truncate text-2xl font-bold tracking-tight text-[#161614]">
+                  <h1 className="truncate text-2xl font-bold tracking-tight text-[#14161a]">
                     {d.department_name}
                   </h1>
-                  <span className="rounded-full bg-[#e6dfd4] px-2.5 py-0.5 font-mono text-[10px] font-bold text-[#57534e]">
+                  <span className="rounded-full bg-[#eaf1fb] px-2.5 py-0.5 text-[10.5px] font-bold text-[#3b6eb5]">
                     {d.department_id}
                   </span>
                 </div>
-                <p className="mt-0.5 truncate text-xs text-[#78716c]">
+                <p className="mt-0.5 truncate text-xs text-[#6e7682]">
                   Head:{" "}
-                  <strong className="text-[#1c1917]">
+                  <strong className="text-[#14161a]">
                     {d.department_head?.full_name || "Unassigned"}
                   </strong>
                   {" · "}
@@ -408,13 +434,13 @@ export default function DepartmentsManagementPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <Link
                   href={`/admin/graph?dept=${encodeURIComponent(d.department_id)}`}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-[#cf6d39]/40 bg-[#fdf3ec] px-4 py-2 text-xs font-semibold text-[#b95c2b] transition hover:border-[#cf6d39] hover:bg-[#cf6d39] hover:text-white"
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#eaf1fb] px-4 py-2 text-xs font-semibold text-[#3b6eb5] transition hover:bg-[#dce8fa]"
                 >
                   Open in Incident Graph <ArrowRight className="h-3.5 w-3.5" />
                 </Link>
                 <Link
                   href={`/admin/departments/${encodeURIComponent(d.department_id)}`}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-[#24221f] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#cf6d39]"
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#121316] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#5a8bd6]"
                 >
                   <Settings className="h-3.5 w-3.5" />
                   Manage &amp; Configure
@@ -424,22 +450,22 @@ export default function DepartmentsManagementPage() {
 
             {/* 3 Clean KPI Cards */}
             <div className="grid gap-3.5 md:grid-cols-3">
-              <div className="rounded-2xl border border-[#e5ded2] bg-white p-5 shadow-xs">
-                <div className="flex items-center justify-between text-xs font-medium text-[#78716c]">
+              <div className="rounded-2xl border border-[#edf1f7] bg-white p-5 shadow-xs">
+                <div className="flex items-center justify-between text-xs font-medium text-[#6e7682]">
                   <span>Total Workload</span>
-                  <ArrowUpRight className="h-4 w-4 text-[#a8a29e]" />
+                  <ArrowUpRight className="h-4 w-4 text-[#9aa2ae]" />
                 </div>
                 <div className="mt-2.5 flex flex-wrap items-baseline gap-2">
-                  <span className="font-mono text-3xl font-bold text-[#161614]">
+                  <span className="font-mono text-3xl font-bold text-[#14161a]">
                     {d.total_cases}
                   </span>
                   <span className="whitespace-nowrap rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
                     {d.resolution_rate}% done
                   </span>
                 </div>
-                <div className="mt-3 flex h-2 w-full overflow-hidden rounded-full bg-[#ece5d8]">
+                <div className="mt-3 flex h-2 w-full overflow-hidden rounded-full bg-[#edf1f7]">
                   <div
-                    className="h-full bg-[#cf6d39]"
+                    className="h-full bg-[#5a8bd6]"
                     style={{
                       width: `${d.total_cases ? (d.active_cases / d.total_cases) * 100 : 0}%`,
                     }}
@@ -451,9 +477,9 @@ export default function DepartmentsManagementPage() {
                     }}
                   />
                 </div>
-                <div className="mt-2 flex items-center gap-4 text-[11px] text-[#78716c]">
+                <div className="mt-2 flex items-center gap-4 text-[11px] text-[#6e7682]">
                   <span className="inline-flex items-center gap-1.5">
-                    <span className="h-2 w-2 rounded-full bg-[#cf6d39]" /> {d.active_cases} active
+                    <span className="h-2 w-2 rounded-full bg-[#5a8bd6]" /> {d.active_cases} active
                   </span>
                   <span className="inline-flex items-center gap-1.5">
                     <span className="h-2 w-2 rounded-full bg-emerald-600" /> {d.resolved_cases} resolved
@@ -461,44 +487,44 @@ export default function DepartmentsManagementPage() {
                 </div>
               </div>
 
-              <div className="rounded-2xl border border-[#e5ded2] bg-white p-5 shadow-xs">
-                <div className="flex items-center justify-between text-xs font-medium text-[#78716c]">
+              <div className="rounded-2xl border border-[#edf1f7] bg-white p-5 shadow-xs">
+                <div className="flex items-center justify-between text-xs font-medium text-[#6e7682]">
                   <span>Overdue Cases</span>
                   <Clock className="h-4 w-4 text-rose-500" />
                 </div>
                 <div className="mt-2.5 flex flex-wrap items-baseline gap-2">
                   <span
                     className={`font-mono text-3xl font-bold ${
-                      d.overdue_cases > 0 ? "text-rose-700" : "text-[#161614]"
+                      d.overdue_cases > 0 ? "text-rose-700" : "text-[#14161a]"
                     }`}
                   >
                     {d.overdue_cases}
                   </span>
-                  <span className="whitespace-nowrap text-xs text-[#78716c]">
+                  <span className="whitespace-nowrap text-xs text-[#6e7682]">
                     {d.critical_cases} high/critical
                   </span>
                 </div>
-                <p className="mt-3 text-xs text-[#78716c]">
+                <p className="mt-3 text-xs text-[#6e7682]">
                   {d.avg_resolution_hours !== null
                     ? `Avg resolution: ${Math.round(d.avg_resolution_hours)} hrs`
                     : "No resolved cases yet"}
                 </p>
               </div>
 
-              <div className="rounded-2xl border border-[#e5ded2] bg-white p-5 shadow-xs">
-                <div className="flex items-center justify-between text-xs font-medium text-[#78716c]">
+              <div className="rounded-2xl border border-[#edf1f7] bg-white p-5 shadow-xs">
+                <div className="flex items-center justify-between text-xs font-medium text-[#6e7682]">
                   <span>SLA Compliance</span>
                   <CheckCircle2 className="h-4 w-4 text-emerald-600" />
                 </div>
                 <div className="mt-2.5 flex flex-wrap items-baseline gap-2">
-                  <span className="font-mono text-3xl font-bold text-[#cf6d39]">
+                  <span className="font-mono text-3xl font-bold text-[#5a8bd6]">
                     {d.sla_compliance_rate}%
                   </span>
-                  <span className="whitespace-nowrap rounded-full bg-[#fdf3ec] px-2.5 py-0.5 text-[11px] font-semibold text-[#b95c2b]">
+                  <span className="whitespace-nowrap rounded-full bg-[#fdf3ec] px-2.5 py-0.5 text-[11px] font-semibold text-[#4273be]">
                     {d.pending_staff_requests} pending
                   </span>
                 </div>
-                <p className="mt-3 text-xs text-[#78716c]">
+                <p className="mt-3 text-xs text-[#6e7682]">
                   {d.total_staff} total staff ({d.approved_officers} active)
                 </p>
               </div>
@@ -506,90 +532,109 @@ export default function DepartmentsManagementPage() {
 
             {/* Charts Row */}
             <div className="grid gap-4 lg:grid-cols-12">
-              <div className="rounded-2xl border border-[#e5ded2] bg-white p-5 shadow-xs lg:col-span-8">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-sm font-bold text-[#161614]">Monthly Cases</h2>
-                  <div className="inline-flex rounded-full border border-[#e5ded2] bg-[#faf8f4] p-0.5 text-[11px]">
-                    <button
-                      suppressHydrationWarning
-                      type="button"
-                      onClick={() => setChartMetric("assigned")}
-                      className={`rounded-full px-3 py-1 font-semibold transition ${
-                        chartMetric === "assigned" ? "bg-[#24221f] text-white" : "text-[#78716c]"
-                      }`}
-                    >
-                      Assigned
-                    </button>
-                    <button
-                      suppressHydrationWarning
-                      type="button"
-                      onClick={() => setChartMetric("resolved")}
-                      className={`rounded-full px-3 py-1 font-semibold transition ${
-                        chartMetric === "resolved" ? "bg-[#24221f] text-white" : "text-[#78716c]"
-                      }`}
-                    >
-                      Resolved
-                    </button>
-                  </div>
-                </div>
-
-                {trends.length === 0 ? (
-                  <div className="flex h-48 items-center justify-center text-xs text-[#78716c]">
-                    No monthly trend data yet.
-                  </div>
+              <div className="rounded-2xl border border-[#edf1f7] bg-white p-5 shadow-xs lg:col-span-8">
+                {drilledMonthKey ? (
+                  <MonthlyDailyLineChart
+                    monthKey={drilledMonthKey}
+                    monthLabel={formatMonthLabel(drilledMonthKey)}
+                    metric={chartMetric}
+                    grievances={deptGrievancesQ.data || []}
+                    loading={deptGrievancesQ.isLoading}
+                    onBack={() => setDrilledMonthKey(null)}
+                    onChangeMetric={setChartMetric}
+                  />
                 ) : (
-                  <div className="mt-5 flex h-48 items-end justify-around gap-3 border-b border-[#ece5d8] px-2 pb-2 pt-8">
-                    {trends.map((m, idx) => {
-                      const val = chartMetric === "assigned" ? m.assigned : m.resolved;
-                      const pct = Math.max(val > 0 ? 12 : 4, Math.round((val / maxTrend) * 100));
-                      const isSel = idx === selectedBarIdx;
-                      const monthLabel = formatMonthLabel(m.month);
-                      return (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h2 className="text-sm font-bold text-[#14161a]">Monthly Cases</h2>
+                        <p className="text-[10px] text-[#8b93a1]">Click a month bar to view daily line chart</p>
+                      </div>
+                      <div className="inline-flex rounded-full border border-[#edf1f7] bg-[#f7f9fc] p-0.5 text-[11px]">
                         <button
-                          key={m.month}
                           suppressHydrationWarning
                           type="button"
-                          title={`${monthLabel}: ${val} ${chartMetric}`}
-                          onClick={() => setActiveMonthIdx(idx)}
-                          className="group relative flex h-full flex-1 flex-col items-center justify-end gap-2 focus:outline-none"
+                          onClick={() => setChartMetric("assigned")}
+                          className={`rounded-full px-3 py-1 font-semibold transition ${
+                            chartMetric === "assigned" ? "bg-[#121316] text-white" : "text-[#6e7682]"
+                          }`}
                         >
-                          <span
-                            className={`absolute -top-7 whitespace-nowrap rounded-full bg-[#1e1d1a] px-2.5 py-1 text-[10px] font-bold text-white shadow-sm transition-opacity ${
-                              isSel ? "opacity-100" : "opacity-0 group-hover:opacity-100"
-                            }`}
-                          >
-                            {monthLabel} · {val} {chartMetric}
-                          </span>
-                          <div className="flex h-full w-full max-w-[56px] items-end rounded-xl bg-[#f3efe8] p-0.5">
-                            <div
-                              className={`w-full rounded-[10px] transition-all duration-300 ${
-                                isSel
-                                  ? "bg-[#cf6d39]"
-                                  : chartMetric === "resolved"
-                                    ? "bg-emerald-500/80 group-hover:bg-emerald-600"
-                                    : "bg-[#64748b]/75 group-hover:bg-[#cf6d39]"
-                              }`}
-                              style={{ height: `${pct}%` }}
-                            />
-                          </div>
-                          <span className="whitespace-nowrap text-[11px] font-medium text-[#57534e]">
-                            {monthLabel}
-                          </span>
+                          Assigned
                         </button>
-                      );
-                    })}
-                  </div>
+                        <button
+                          suppressHydrationWarning
+                          type="button"
+                          onClick={() => setChartMetric("resolved")}
+                          className={`rounded-full px-3 py-1 font-semibold transition ${
+                            chartMetric === "resolved" ? "bg-[#121316] text-white" : "text-[#6e7682]"
+                          }`}
+                        >
+                          Resolved
+                        </button>
+                      </div>
+                    </div>
+
+                    {trends.length === 0 ? (
+                      <div className="flex h-48 items-center justify-center text-xs text-[#6e7682]">
+                        No monthly trend data yet.
+                      </div>
+                    ) : (
+                      <div className="mt-5 flex h-48 items-end justify-around gap-3 border-b border-[#edf1f7] px-2 pb-2 pt-8">
+                        {trends.map((m, idx) => {
+                          const val = chartMetric === "assigned" ? m.assigned : m.resolved;
+                          const pct = Math.max(val > 0 ? 12 : 4, Math.round((val / maxTrend) * 100));
+                          const isSel = idx === selectedBarIdx;
+                          const monthLabel = formatMonthLabel(m.month);
+                          return (
+                            <button
+                              key={m.month}
+                              suppressHydrationWarning
+                              type="button"
+                              onClick={() => {
+                                setActiveMonthIdx(idx);
+                                setDrilledMonthKey(m.month);
+                              }}
+                              className="group relative flex h-full flex-1 flex-col items-center justify-end gap-2 focus:outline-none"
+                            >
+                              <span
+                                className={`pointer-events-none absolute -top-7 whitespace-nowrap rounded-full bg-[#121316] px-2.5 py-1 text-[10px] font-bold text-white shadow-sm transition-opacity ${
+                                  isSel ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+                                }`}
+                              >
+                                {monthLabel} · {val} {chartMetric} · View daily →
+                              </span>
+                              <div className="flex h-full w-full max-w-[56px] items-end rounded-xl bg-[#f4f6f9] p-0.5 transition group-hover:ring-2 group-hover:ring-[#5a8bd6]/30">
+                                <div
+                                  className={`w-full rounded-[10px] transition-all duration-300 ${
+                                    isSel
+                                      ? "bg-[#5a8bd6]"
+                                      : chartMetric === "resolved"
+                                        ? "bg-emerald-500/80 group-hover:bg-emerald-600"
+                                        : "bg-[#64748b]/75 group-hover:bg-[#5a8bd6]"
+                                  }`}
+                                  style={{ height: `${pct}%` }}
+                                />
+                              </div>
+                              <span className="whitespace-nowrap text-[11px] font-medium text-[#5f6773]">
+                                {monthLabel}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
 
-              <div className="rounded-2xl border border-[#e5ded2] bg-white p-5 shadow-xs lg:col-span-4">
-                <h2 className="text-sm font-bold text-[#161614]">Case Breakdown</h2>
+              <div className="rounded-2xl border border-[#edf1f7] bg-white p-5 shadow-xs lg:col-span-4">
+                <h2 className="text-sm font-bold text-[#14161a]">Case Breakdown</h2>
                 <div className="mt-2">
                   <SemiGauge
                     total={d.total_cases}
                     segments={[
                       { label: "Resolved", value: d.resolved_cases, color: "#15803d" },
-                      { label: "In Progress", value: d.in_progress_cases, color: "#cf6d39" },
+                      { label: "In Progress", value: d.in_progress_cases, color: "#5a8bd6" },
                       { label: "In Review", value: d.pending_review_cases, color: "#64748b" },
                       { label: "Overdue", value: d.overdue_cases, color: "#e11d48" },
                     ]}
@@ -599,15 +644,15 @@ export default function DepartmentsManagementPage() {
             </div>
 
             {/* Bottom Section: Compact Shortcuts + Talukas | Staff */}
-            <div className="rounded-2xl border border-[#e5ded2] bg-white p-5 shadow-xs">
+            <div className="rounded-2xl border border-[#edf1f7] bg-white p-5 shadow-xs">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-4">
-                <div className="inline-flex flex-wrap rounded-full border border-[#e5ded2] bg-[#faf8f4] p-0.5 text-xs">
+                <div className="inline-flex flex-wrap rounded-full border border-[#edf1f7] bg-[#f7f9fc] p-0.5 text-xs">
                   <button
                     suppressHydrationWarning
                     type="button"
                     onClick={() => setTableTab("complaints")}
                     className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 font-semibold transition ${
-                      tableTab === "complaints" ? "bg-[#24221f] text-white" : "text-[#78716c]"
+                      tableTab === "complaints" ? "bg-[#121316] text-white" : "text-[#6e7682]"
                     }`}
                   >
                     <FolderOpen className="h-3.5 w-3.5" />
@@ -618,7 +663,7 @@ export default function DepartmentsManagementPage() {
                     type="button"
                     onClick={() => setTableTab("talukas")}
                     className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 font-semibold transition ${
-                      tableTab === "talukas" ? "bg-[#24221f] text-white" : "text-[#78716c]"
+                      tableTab === "talukas" ? "bg-[#121316] text-white" : "text-[#6e7682]"
                     }`}
                   >
                     <MapPin className="h-3.5 w-3.5" />
@@ -629,7 +674,7 @@ export default function DepartmentsManagementPage() {
                     type="button"
                     onClick={() => setTableTab("staff")}
                     className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 font-semibold transition ${
-                      tableTab === "staff" ? "bg-[#24221f] text-white" : "text-[#78716c]"
+                      tableTab === "staff" ? "bg-[#121316] text-white" : "text-[#6e7682]"
                     }`}
                   >
                     <Users className="h-3.5 w-3.5" />
@@ -642,42 +687,42 @@ export default function DepartmentsManagementPage() {
                 <div className="grid gap-3 md:grid-cols-2">
                   <Link
                     href={`/admin/graph?dept=${encodeURIComponent(d.department_id)}`}
-                    className="group flex flex-col justify-between rounded-2xl border border-[#e3c7b5] bg-[#fdf6f0] p-5 transition hover:border-[#cf6d39]"
+                    className="group flex flex-col justify-between rounded-2xl border border-[#e3c7b5] bg-[#fdf6f0] p-5 transition hover:border-[#5a8bd6]"
                   >
                     <div>
-                      <p className="text-[11px] font-bold uppercase tracking-wider text-[#b95c2b]">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-[#4273be]">
                         Visual Flow
                       </p>
-                      <h3 className="mt-1.5 text-base font-bold text-[#161614]">
+                      <h3 className="mt-1.5 text-base font-bold text-[#14161a]">
                         Open in Incident Graph
                       </h3>
-                      <p className="mt-1 text-xs leading-relaxed text-[#57534e]">
+                      <p className="mt-1 text-xs leading-relaxed text-[#5f6773]">
                         Explore all <strong>{d.total_cases}</strong> complaints for{" "}
                         <strong>{d.department_name}</strong> grouped by taluka and status.
                       </p>
                     </div>
-                    <span className="mt-4 inline-flex items-center gap-1.5 text-xs font-bold text-[#b95c2b] group-hover:underline">
+                    <span className="mt-4 inline-flex items-center gap-1.5 text-xs font-bold text-[#4273be] group-hover:underline">
                       Launch Incident Graph <ArrowRight className="h-3.5 w-3.5" />
                     </span>
                   </Link>
 
                   <Link
                     href={`/officer/queue?dept=${encodeURIComponent(d.department_id)}`}
-                    className="group flex flex-col justify-between rounded-2xl border border-[#e5ded2] bg-[#faf8f4] p-5 transition hover:border-[#24221f]"
+                    className="group flex flex-col justify-between rounded-2xl border border-[#edf1f7] bg-[#f7f9fc] p-5 transition hover:border-[#121316]"
                   >
                     <div>
-                      <p className="text-[11px] font-bold uppercase tracking-wider text-[#78716c]">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-[#6e7682]">
                         Operations Table
                       </p>
-                      <h3 className="mt-1.5 text-base font-bold text-[#161614]">
+                      <h3 className="mt-1.5 text-base font-bold text-[#14161a]">
                         Open in All Complaints
                       </h3>
-                      <p className="mt-1 text-xs leading-relaxed text-[#57534e]">
+                      <p className="mt-1 text-xs leading-relaxed text-[#5f6773]">
                         Filter, search, sort, review, or reassign{" "}
                         <strong>{d.active_cases}</strong> active cases ({d.overdue_cases} overdue).
                       </p>
                     </div>
-                    <span className="mt-4 inline-flex items-center gap-1.5 text-xs font-bold text-[#24221f] group-hover:underline">
+                    <span className="mt-4 inline-flex items-center gap-1.5 text-xs font-bold text-[#121316] group-hover:underline">
                       Go to All Complaints <ArrowRight className="h-3.5 w-3.5" />
                     </span>
                   </Link>
@@ -686,12 +731,12 @@ export default function DepartmentsManagementPage() {
 
               {tableTab === "talukas" && (
                 <div className="overflow-x-auto">
-                  <p className="mb-2 text-[11px] text-[#78716c]">
+                  <p className="mb-2 text-[11px] text-[#6e7682]">
                     Click any taluka to view its complaints in {d.department_name}.
                   </p>
                   <table className="w-full border-collapse text-left text-xs">
                     <thead>
-                      <tr className="border-b border-[#ece5d8] text-[11px] font-semibold text-[#78716c]">
+                      <tr className="border-b border-[#edf1f7] text-[11px] font-semibold text-[#6e7682]">
                         <th className="py-2.5 pr-4">Taluka</th>
                         <th className="py-2.5 pr-4">Total</th>
                         <th className="py-2.5 pr-4">Active</th>
@@ -702,15 +747,15 @@ export default function DepartmentsManagementPage() {
                     </thead>
                     <tbody className="divide-y divide-[#f2ece2]">
                       {d.taluka_workload.map((t) => (
-                        <tr key={t.taluka} className="transition hover:bg-[#faf8f4]">
-                          <td className="py-2.5 pr-4 font-semibold text-[#161614]">{t.taluka}</td>
-                          <td className="py-2.5 pr-4 font-mono text-[#57534e]">{t.total}</td>
+                        <tr key={t.taluka} className="transition hover:bg-[#f7f9fc]">
+                          <td className="py-2.5 pr-4 font-semibold text-[#14161a]">{t.taluka}</td>
+                          <td className="py-2.5 pr-4 font-mono text-[#5f6773]">{t.total}</td>
                           <td className="py-2.5 pr-4">
                             <span
                               className={`rounded-full px-2.5 py-0.5 font-mono text-[11px] font-semibold ${
                                 t.active > 0
-                                  ? "bg-[#fdf3ec] text-[#b95c2b]"
-                                  : "bg-[#f3efe8] text-[#8e887f]"
+                                  ? "bg-[#fdf3ec] text-[#4273be]"
+                                  : "bg-[#f4f6f9] text-[#8b93a1]"
                               }`}
                             >
                               {t.active} active
@@ -721,7 +766,7 @@ export default function DepartmentsManagementPage() {
                               className={`rounded-full px-2.5 py-0.5 font-mono text-[11px] font-semibold ${
                                 t.resolved > 0
                                   ? "bg-emerald-50 text-emerald-700"
-                                  : "bg-[#f3efe8] text-[#8e887f]"
+                                  : "bg-[#f4f6f9] text-[#8b93a1]"
                               }`}
                             >
                               {t.resolved} done
@@ -733,7 +778,7 @@ export default function DepartmentsManagementPage() {
                           <td className="py-2.5 text-right">
                             <Link
                               href={`/officer/queue?dept=${encodeURIComponent(d.department_id)}&taluka=${encodeURIComponent(t.taluka)}`}
-                              className="inline-flex items-center gap-1 rounded-full border border-[#e0d8c8] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#292524] transition hover:border-[#cf6d39] hover:text-[#b95c2b]"
+                              className="inline-flex items-center gap-1 rounded-full border border-[#e0d8c8] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1f2937] transition hover:border-[#5a8bd6] hover:text-[#4273be]"
                             >
                               View <ArrowRight className="h-3 w-3" />
                             </Link>
@@ -748,13 +793,13 @@ export default function DepartmentsManagementPage() {
               {tableTab === "staff" && (
                 <div className="overflow-x-auto">
                   {d.staff.length === 0 ? (
-                    <p className="py-6 text-center text-xs text-[#78716c]">
+                    <p className="py-6 text-center text-xs text-[#6e7682]">
                       No staff accounts linked to this department yet.
                     </p>
                   ) : (
                     <table className="w-full border-collapse text-left text-xs">
                       <thead>
-                        <tr className="border-b border-[#ece5d8] text-[11px] font-semibold text-[#78716c]">
+                        <tr className="border-b border-[#edf1f7] text-[11px] font-semibold text-[#6e7682]">
                           <th className="py-2.5 pr-4">Name</th>
                           <th className="py-2.5 pr-4">Role</th>
                           <th className="py-2.5 pr-4">Status</th>
@@ -763,13 +808,13 @@ export default function DepartmentsManagementPage() {
                       </thead>
                       <tbody className="divide-y divide-[#f2ece2]">
                         {d.staff.map((u) => (
-                          <tr key={u.id} className="hover:bg-[#faf8f4]">
+                          <tr key={u.id} className="hover:bg-[#f7f9fc]">
                             <td className="py-2.5 pr-4">
-                              <p className="font-semibold text-[#161614]">{u.full_name}</p>
-                              <p className="text-[11px] text-[#78716c]">{u.email}</p>
+                              <p className="font-semibold text-[#14161a]">{u.full_name}</p>
+                              <p className="text-[11px] text-[#6e7682]">{u.email}</p>
                             </td>
                             <td className="py-2.5 pr-4">
-                              <span className="rounded-full bg-[#f3efe8] px-2.5 py-0.5 text-[10px] font-semibold text-[#44403c]">
+                              <span className="rounded-full bg-[#f4f6f9] px-2.5 py-0.5 text-[10px] font-semibold text-[#374151]">
                                 {u.role === "DEPARTMENT" ? "Department Head" : "Officer"}
                               </span>
                             </td>
@@ -784,7 +829,7 @@ export default function DepartmentsManagementPage() {
                                 {u.account_status}
                               </span>
                             </td>
-                            <td className="py-2.5 text-right font-mono font-semibold text-[#161614]">
+                            <td className="py-2.5 text-right font-mono font-semibold text-[#14161a]">
                               {u.active_cases} / {u.resolved_cases}
                             </td>
                           </tr>
@@ -811,15 +856,15 @@ export default function DepartmentsManagementPage() {
               createDeptMut.mutate();
             }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md space-y-3.5 rounded-2xl border border-[#e3dcd0] bg-[#faf8f4] p-6 shadow-2xl"
+            className="w-full max-w-md space-y-3.5 rounded-2xl border border-[#e3dcd0] bg-[#f7f9fc] p-6 shadow-2xl"
           >
             <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold text-[#161614]">Create New Department</h2>
+              <h2 className="text-base font-bold text-[#14161a]">Create New Department</h2>
               <button
                 suppressHydrationWarning
                 type="button"
                 onClick={() => setShowCreate(false)}
-                className="rounded-lg p-1 text-[#78716c] hover:bg-[#ebe4d8]"
+                className="rounded-lg p-1 text-[#6e7682] hover:bg-[#ebe4d8]"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -840,7 +885,7 @@ export default function DepartmentsManagementPage() {
                   placeholder="D021"
                   value={newId}
                   onChange={(e) => setNewId(e.target.value)}
-                  className="w-full rounded-xl border border-[#d6cfc2] bg-white px-3 py-2 font-mono text-xs uppercase"
+                  className="w-full rounded-xl border border-[#e2e8f0] bg-white px-3 py-2 font-mono text-xs uppercase"
                 />
               </div>
               <div className="col-span-2">
@@ -851,7 +896,7 @@ export default function DepartmentsManagementPage() {
                   placeholder="Transport Department"
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
-                  className="w-full rounded-xl border border-[#d6cfc2] bg-white px-3 py-2 text-xs"
+                  className="w-full rounded-xl border border-[#e2e8f0] bg-white px-3 py-2 text-xs"
                 />
               </div>
             </div>
@@ -867,7 +912,7 @@ export default function DepartmentsManagementPage() {
                 placeholder="Public transport, bus routes, and transit complaints."
                 value={newScope}
                 onChange={(e) => setNewScope(e.target.value)}
-                className="w-full rounded-xl border border-[#d6cfc2] bg-white px-3 py-2 text-xs"
+                className="w-full rounded-xl border border-[#e2e8f0] bg-white px-3 py-2 text-xs"
               />
             </div>
 
@@ -882,7 +927,7 @@ export default function DepartmentsManagementPage() {
                 placeholder="transport@nanded.gov.in"
                 value={newEmail}
                 onChange={(e) => setNewEmail(e.target.value)}
-                className="w-full rounded-xl border border-[#d6cfc2] bg-white px-3 py-2 text-xs"
+                className="w-full rounded-xl border border-[#e2e8f0] bg-white px-3 py-2 text-xs"
               />
             </div>
 
@@ -895,7 +940,7 @@ export default function DepartmentsManagementPage() {
                 placeholder="Nanded, Bhokar, Degloor"
                 value={newTalukas}
                 onChange={(e) => setNewTalukas(e.target.value)}
-                className="w-full rounded-xl border border-[#d6cfc2] bg-white px-3 py-2 text-xs"
+                className="w-full rounded-xl border border-[#e2e8f0] bg-white px-3 py-2 text-xs"
               />
             </div>
 
@@ -904,7 +949,7 @@ export default function DepartmentsManagementPage() {
                 suppressHydrationWarning
                 type="button"
                 onClick={() => setShowCreate(false)}
-                className="rounded-full border border-[#d6cfc2] bg-white px-4 py-2 text-xs font-semibold text-[#57534e]"
+                className="rounded-full border border-[#e2e8f0] bg-white px-4 py-2 text-xs font-semibold text-[#5f6773]"
               >
                 Cancel
               </button>
@@ -912,7 +957,7 @@ export default function DepartmentsManagementPage() {
                 suppressHydrationWarning
                 type="submit"
                 disabled={createDeptMut.isPending}
-                className="rounded-full bg-[#24221f] px-5 py-2 text-xs font-semibold text-white hover:bg-[#cf6d39] disabled:opacity-50"
+                className="rounded-full bg-[#121316] px-5 py-2 text-xs font-semibold text-white hover:bg-[#5a8bd6] disabled:opacity-50"
               >
                 {createDeptMut.isPending ? "Creating..." : "Create Department"}
               </button>

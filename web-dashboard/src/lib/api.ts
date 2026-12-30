@@ -330,6 +330,23 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ decision }),
     }),
+  updateOfficialAccount: (
+    id: string,
+    payload: {
+      full_name?: string;
+      phone_number?: string;
+      designation?: string;
+      employee_id?: string;
+      role?: "DEPARTMENT" | "OFFICER";
+      department_id?: string;
+      department_ids?: string[];
+      account_status?: "PENDING" | "APPROVED" | "REJECTED";
+    }
+  ) =>
+    apiFetch<OfficerRosterItem>(`/auth/users/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
   demoLogin: (demo_persona: "CITIZEN" | "OFFICER_PWD" | "OFFICER_WOMEN" | "ADMIN") =>
     apiFetch<TokenResponse>("/auth/demo-login", {
       method: "POST",
@@ -395,15 +412,20 @@ export const api = {
   listGrievances: (params?: URLSearchParams) =>
     apiFetch<GrievanceSummaryItem[]>(`/grievances${params ? `?${params.toString()}` : ""}`),
   getGrievance: (id: string) => apiFetch<GrievanceDetailResponse>(`/grievances/${id}`),
-  generateSummary: (id: string, force = false) =>
-    apiFetch<{
+  generateSummary: (id: string, force = false, lang: "en" | "hi" | "mr" = "en") => {
+    const qs = new URLSearchParams();
+    if (force) qs.set("force", "true");
+    if (lang !== "en") qs.set("lang", lang);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return apiFetch<{
       grievance_id: string;
       ai_summary: string;
       model_used: string;
       cached: boolean;
-    }>(`/grievances/${id}/generate-summary${force ? "?force=true" : ""}`, {
+    }>(`/grievances/${id}/generate-summary${suffix}`, {
       method: "POST",
-    }),
+    });
+  },
   trackPublic: (trackingCode: string) =>
     apiFetch<PublicTrackResponse>(`/grievances/track/${encodeURIComponent(trackingCode)}`),
   updateStatus: (id: string, body: { new_status: string; resolution_text?: string; notes?: string }) =>

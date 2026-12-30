@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
@@ -146,7 +146,7 @@ export default function NotificationsPage() {
             suppressHydrationWarning
             type="button"
             onClick={refreshAll}
-            className="inline-flex items-center gap-1.5 rounded-full border border-[#d6cfc2] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#292524] hover:border-[#cf6d39]"
+            className="inline-flex items-center gap-1.5 rounded-full border border-[#e2e8f0] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#1f2937] hover:border-[#5a8bd6]"
           >
             <RefreshCw className="h-3.5 w-3.5" />
             Refresh
@@ -156,7 +156,7 @@ export default function NotificationsPage() {
               suppressHydrationWarning
               type="button"
               onClick={markAllRead}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#24221f] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#cf6d39]"
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#121316] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#5a8bd6]"
             >
               <CheckCheck className="h-3.5 w-3.5" />
               Mark all read
@@ -186,14 +186,14 @@ export default function NotificationsPage() {
               onClick={() => setTab(t.key)}
               className={`inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-xs font-semibold transition ${
                 tab === t.key
-                  ? "bg-[#24221f] text-white"
-                  : "border border-[#d6cfc2] bg-white text-[#44403c] hover:border-[#cf6d39]"
+                  ? "bg-[#121316] text-white"
+                  : "border border-[#e2e8f0] bg-white text-[#374151] hover:border-[#5a8bd6]"
               }`}
             >
               {t.label}
               <span
                 className={`font-mono text-[11px] ${
-                  tab === t.key ? "text-white/80" : "text-[#8e887f]"
+                  tab === t.key ? "text-white/80" : "text-[#8b93a1]"
                 }`}
               >
                 {t.count}
@@ -203,17 +203,17 @@ export default function NotificationsPage() {
         </div>
 
         {/* Full-Page Feed */}
-        <div className="overflow-hidden rounded-2xl border border-[#e5ded2] bg-white shadow-xs">
+        <div className="overflow-hidden rounded-2xl border border-[#edf1f7] bg-white shadow-xs">
           {items.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-2 py-16 text-center">
-              <Bell className="h-8 w-8 text-[#c8c0b4]" />
-              <p className="text-sm font-semibold text-[#44403c]">All caught up</p>
-              <p className="text-xs text-[#78716c]">
+              <Bell className="h-8 w-8 text-[#c5cbd6]" />
+              <p className="text-sm font-semibold text-[#374151]">All caught up</p>
+              <p className="text-xs text-[#6e7682]">
                 Important alerts, reviews, and access requests will appear here live.
               </p>
             </div>
           ) : (
-            <div className="divide-y divide-[#f0ebe2]">
+            <div className="divide-y divide-[#eef2f7]">
               {items.map((item) => {
                 const iconEl =
                   item.kind === "alert" ? (
@@ -221,7 +221,7 @@ export default function NotificationsPage() {
                       <AlertTriangle className="h-4 w-4" />
                     </span>
                   ) : item.kind === "review" ? (
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#fdf3ec] text-[#b95c2b]">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#fdf3ec] text-[#4273be]">
                       <Clock className="h-4 w-4" />
                     </span>
                   ) : item.kind === "access" ? (
@@ -229,7 +229,7 @@ export default function NotificationsPage() {
                       <UserCheck className="h-4 w-4" />
                     </span>
                   ) : (
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#f3efe8] text-[#57534e]">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#f4f6f9] text-[#5f6773]">
                       <Bell className="h-4 w-4" />
                     </span>
                   );
@@ -245,14 +245,14 @@ export default function NotificationsPage() {
                       {iconEl}
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <p className="text-sm font-bold text-[#161614]">{item.title}</p>
+                          <p className="text-sm font-bold text-[#14161a]">{item.title}</p>
                           {item.unread && (
-                            <span className="h-2 w-2 rounded-full bg-[#cf6d39]" />
+                            <span className="h-2 w-2 rounded-full bg-[#5a8bd6]" />
                           )}
                         </div>
-                        <p className="mt-1 text-xs leading-relaxed text-[#57534e]">{item.body}</p>
+                        <p className="mt-1 text-xs leading-relaxed text-[#5f6773]">{item.body}</p>
                         {item.time && (
-                          <p className="mt-1 font-mono text-[10px] text-[#8e887f]">
+                          <p className="mt-1 font-mono text-[10px] text-[#8b93a1]">
                             {new Date(item.time).toLocaleString("en-IN", {
                               day: "numeric",
                               month: "short",
@@ -270,14 +270,14 @@ export default function NotificationsPage() {
                           suppressHydrationWarning
                           type="button"
                           onClick={() => markReadMut.mutate(item.notifId!)}
-                          className="rounded-full border border-[#d6cfc2] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#57534e] hover:border-[#cf6d39]"
+                          className="rounded-full border border-[#e2e8f0] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#5f6773] hover:border-[#5a8bd6]"
                         >
                           Mark read
                         </button>
                       )}
                       <Link
                         href={item.href}
-                        className="inline-flex items-center gap-1 rounded-full bg-[#24221f] px-3.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#cf6d39]"
+                        className="inline-flex items-center gap-1 rounded-full bg-[#121316] px-3.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#5a8bd6]"
                       >
                         Open <ArrowRight className="h-3 w-3" />
                       </Link>

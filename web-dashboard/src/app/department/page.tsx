@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -39,9 +39,9 @@ function OfficerRequest({
   onDecision: (id: string, decision: "APPROVE" | "REJECT") => void;
 }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#e0d9cc] bg-white p-5 shadow-sm">
+    <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#edf1f7] bg-white p-5 shadow-sm">
       <div className="flex items-center gap-4 min-w-0">
-        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#f0ebe2] text-sm font-bold text-[#44403c]">
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#eef2f7] text-sm font-bold text-[#374151]">
           {request.full_name
             .split(/\s+/)
             .slice(0, 2)
@@ -49,10 +49,10 @@ function OfficerRequest({
             .join("")}
         </span>
         <div className="min-w-0">
-          <p className="truncate text-sm font-semibold text-[#161614]">{request.full_name}</p>
-          <p className="mt-0.5 text-xs text-[#78716c]">{request.email}</p>
+          <p className="truncate text-sm font-semibold text-[#14161a]">{request.full_name}</p>
+          <p className="mt-0.5 text-xs text-[#6e7682]">{request.email}</p>
           {(request.designation || request.employee_id) && (
-            <p className="mt-0.5 text-xs text-[#57534e]">
+            <p className="mt-0.5 text-xs text-[#5f6773]">
               {request.designation || "No designation"}
               {request.employee_id ? ` · ID: ${request.employee_id}` : ""}
             </p>
@@ -82,8 +82,11 @@ function OfficerRequest({
 }
 
 function OfficerRosterCard({ officer }: { officer: OfficerRosterItem }) {
+  const empId = (officer.employee_id || "").trim();
+  const showEmpId = Boolean(empId) && !/^n\/?a$/i.test(empId);
+
   return (
-    <div className="rounded-2xl border border-[#e0d9cc] bg-white p-4 shadow-sm">
+    <div className="rounded-2xl border border-[#edf1f7] bg-white p-4 shadow-sm">
       <div className="flex items-start gap-3">
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#edf2ff] text-xs font-bold text-[#315caa]">
           {officer.full_name
@@ -93,11 +96,16 @@ function OfficerRosterCard({ officer }: { officer: OfficerRosterItem }) {
             .join("")}
         </span>
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-semibold text-[#161614]">{officer.full_name}</p>
-          <p className="mt-0.5 truncate text-xs text-[#78716c]">{officer.email}</p>
-          <p className="mt-1 text-xs text-[#57534e]">
+          <p className="truncate text-sm font-semibold text-[#14161a]">{officer.full_name}</p>
+          <p className="mt-0.5 truncate text-xs text-[#6e7682]">{officer.email}</p>
+          {officer.phone_number && (
+            <p className="mt-0.5 text-xs font-medium text-emerald-700">
+              WhatsApp: +91 {officer.phone_number}
+            </p>
+          )}
+          <p className="mt-1 text-xs text-[#5f6773]">
             {officer.designation || "Duty Officer"}
-            {officer.employee_id ? ` · ${officer.employee_id}` : ""}
+            {showEmpId ? ` · ${empId}` : ""}
           </p>
         </div>
       </div>
@@ -179,6 +187,14 @@ export default function DepartmentDashboardPage() {
     enabled: !!user?.department_id,
     staleTime: 5 * 60 * 1000,
   });
+  const categoriesQ = useQuery({
+    queryKey: ["categories-list"],
+    queryFn: api.listCategories,
+    staleTime: 10 * 60 * 1000,
+  });
+  const categoryTitleMap = new Map(
+    (categoriesQ.data || []).map((c) => [c.category_id, c.subcategory])
+  );
   const deptName = deptQ.data?.find((d) => d.department_id === user?.department_id)?.department_name ?? null;
 
   const decision = useMutation({
@@ -229,7 +245,7 @@ export default function DepartmentDashboardPage() {
               addOfficer.reset();
               setShowAddOfficer((v) => !v);
             }}
-            className="inline-flex items-center gap-1.5 rounded-[10px] bg-[#161614] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#cf6d39]"
+            className="inline-flex items-center gap-1.5 rounded-[10px] bg-[#14161a] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#5a8bd6]"
           >
             <UserPlus className="h-3.5 w-3.5" />
             Add Officer
@@ -239,7 +255,7 @@ export default function DepartmentDashboardPage() {
             type="button"
             onClick={handleRefresh}
             disabled={grievances.isFetching || officers.isFetching}
-            className="inline-flex items-center gap-1.5 rounded-[10px] border border-[#d6cfc2] bg-[#faf8f4] px-3 py-1.5 text-xs font-semibold text-[#292524] transition hover:border-[#cf6d39] hover:text-[#cf6d39] disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-[10px] border border-[#e2e8f0] bg-[#f7f9fc] px-3 py-1.5 text-xs font-semibold text-[#1f2937] transition hover:border-[#5a8bd6] hover:text-[#5a8bd6] disabled:opacity-50"
             title="Refresh cases and officer requests"
           >
             <RefreshCw
@@ -252,18 +268,18 @@ export default function DepartmentDashboardPage() {
     >
       <div className="space-y-6">
         {showAddOfficer && (
-          <section className="rounded-2xl border border-[#e0d9cc] bg-white p-5 shadow-sm">
+          <section className="rounded-2xl border border-[#edf1f7] bg-white p-5 shadow-sm">
             <div className="flex items-center justify-between gap-2">
               <div>
-                <h2 className="text-base font-bold text-[#161614]">Add New Field Officer</h2>
-                <p className="mt-0.5 text-xs text-[#78716c]">
+                <h2 className="text-base font-bold text-[#14161a]">Add New Field Officer</h2>
+                <p className="mt-0.5 text-xs text-[#6e7682]">
                   Creates an approved officer under {deptLabel || "your department"} and enables WhatsApp assignment alerts.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setShowAddOfficer(false)}
-                className="rounded-lg p-1 text-[#78716c] hover:bg-[#f0ebe2]"
+                className="rounded-lg p-1 text-[#6e7682] hover:bg-[#eef2f7]"
                 aria-label="Close form"
               >
                 <X className="h-4 w-4" />
@@ -283,7 +299,7 @@ export default function DepartmentDashboardPage() {
                 placeholder="Full name"
                 value={officerForm.full_name}
                 onChange={(e) => setOfficerForm((p) => ({ ...p, full_name: e.target.value }))}
-                className="rounded-xl border border-[#d6cfc2] bg-[#faf8f4] px-3 py-2 text-xs text-[#161614] outline-none focus:border-[#cf6d39]"
+                className="rounded-xl border border-[#e2e8f0] bg-[#f7f9fc] px-3 py-2 text-xs text-[#14161a] outline-none focus:border-[#5a8bd6]"
               />
               <input
                 required
@@ -291,7 +307,7 @@ export default function DepartmentDashboardPage() {
                 placeholder="Email address"
                 value={officerForm.email}
                 onChange={(e) => setOfficerForm((p) => ({ ...p, email: e.target.value }))}
-                className="rounded-xl border border-[#d6cfc2] bg-[#faf8f4] px-3 py-2 text-xs text-[#161614] outline-none focus:border-[#cf6d39]"
+                className="rounded-xl border border-[#e2e8f0] bg-[#f7f9fc] px-3 py-2 text-xs text-[#14161a] outline-none focus:border-[#5a8bd6]"
               />
               <input
                 required
@@ -305,7 +321,7 @@ export default function DepartmentDashboardPage() {
                     phone_number: e.target.value.replace(/\D/g, "").slice(0, 10),
                   }))
                 }
-                className="rounded-xl border border-[#d6cfc2] bg-[#faf8f4] px-3 py-2 text-xs text-[#161614] outline-none focus:border-[#cf6d39]"
+                className="rounded-xl border border-[#e2e8f0] bg-[#f7f9fc] px-3 py-2 text-xs text-[#14161a] outline-none focus:border-[#5a8bd6]"
               />
               <input
                 required
@@ -314,19 +330,19 @@ export default function DepartmentDashboardPage() {
                 placeholder="Temporary password (min 8 chars)"
                 value={officerForm.password}
                 onChange={(e) => setOfficerForm((p) => ({ ...p, password: e.target.value }))}
-                className="rounded-xl border border-[#d6cfc2] bg-[#faf8f4] px-3 py-2 text-xs text-[#161614] outline-none focus:border-[#cf6d39]"
+                className="rounded-xl border border-[#e2e8f0] bg-[#f7f9fc] px-3 py-2 text-xs text-[#14161a] outline-none focus:border-[#5a8bd6]"
               />
               <input
                 placeholder="Designation (optional)"
                 value={officerForm.designation}
                 onChange={(e) => setOfficerForm((p) => ({ ...p, designation: e.target.value }))}
-                className="rounded-xl border border-[#d6cfc2] bg-[#faf8f4] px-3 py-2 text-xs text-[#161614] outline-none focus:border-[#cf6d39]"
+                className="rounded-xl border border-[#e2e8f0] bg-[#f7f9fc] px-3 py-2 text-xs text-[#14161a] outline-none focus:border-[#5a8bd6]"
               />
               <input
                 placeholder="Employee ID (optional)"
                 value={officerForm.employee_id}
                 onChange={(e) => setOfficerForm((p) => ({ ...p, employee_id: e.target.value }))}
-                className="rounded-xl border border-[#d6cfc2] bg-[#faf8f4] px-3 py-2 text-xs text-[#161614] outline-none focus:border-[#cf6d39]"
+                className="rounded-xl border border-[#e2e8f0] bg-[#f7f9fc] px-3 py-2 text-xs text-[#14161a] outline-none focus:border-[#5a8bd6]"
               />
               <div className="sm:col-span-2 lg:col-span-3 flex flex-wrap items-center gap-3">
                 <button
@@ -349,74 +365,74 @@ export default function DepartmentDashboardPage() {
         )}
         {/* KPI Cards */}
         <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-2xl border border-[#e0d9cc] bg-[#faf8f4] p-5">
+          <div className="rounded-2xl border border-[#edf1f7] bg-[#f7f9fc] p-5">
             <div className="flex items-center justify-between">
-              <p className="text-xs font-medium text-[#78716c]">Open Cases</p>
+              <p className="text-xs font-medium text-[#6e7682]">Open Cases</p>
               <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-100">
                 <FolderOpen className="h-4 w-4 text-amber-700" />
               </span>
             </div>
-            <p className="mt-3 font-mono text-4xl font-bold text-[#161614]">
+            <p className="mt-3 font-mono text-4xl font-bold text-[#14161a]">
               {grievances.isLoading ? "—" : openCases}
             </p>
-            <p className="mt-1.5 text-xs text-[#78716c]">Routed to this department</p>
+            <p className="mt-1.5 text-xs text-[#6e7682]">Routed to this department</p>
           </div>
 
-          <div className="rounded-2xl border border-[#e0d9cc] bg-[#faf8f4] p-5">
+          <div className="rounded-2xl border border-[#edf1f7] bg-[#f7f9fc] p-5">
             <div className="flex items-center justify-between">
-              <p className="text-xs font-medium text-[#78716c]">In Progress</p>
+              <p className="text-xs font-medium text-[#6e7682]">In Progress</p>
               <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-blue-100">
                 <Clock className="h-4 w-4 text-blue-700" />
               </span>
             </div>
-            <p className="mt-3 font-mono text-4xl font-bold text-[#161614]">
+            <p className="mt-3 font-mono text-4xl font-bold text-[#14161a]">
               {grievances.isLoading ? "—" : inProgressCases}
             </p>
-            <p className="mt-1.5 text-xs text-[#78716c]">Actively being handled</p>
+            <p className="mt-1.5 text-xs text-[#6e7682]">Actively being handled</p>
           </div>
 
-          <div className="rounded-2xl border border-[#e0d9cc] bg-[#faf8f4] p-5">
+          <div className="rounded-2xl border border-[#edf1f7] bg-[#f7f9fc] p-5">
             <div className="flex items-center justify-between">
-              <p className="text-xs font-medium text-[#78716c]">Resolved / Closed</p>
+              <p className="text-xs font-medium text-[#6e7682]">Resolved / Closed</p>
               <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-100">
                 <CheckCircle2 className="h-4 w-4 text-emerald-700" />
               </span>
             </div>
-            <p className="mt-3 font-mono text-4xl font-bold text-[#161614]">
+            <p className="mt-3 font-mono text-4xl font-bold text-[#14161a]">
               {grievances.isLoading ? "—" : resolvedCases}
             </p>
-            <p className="mt-1.5 text-xs text-[#78716c]">Total cases closed</p>
+            <p className="mt-1.5 text-xs text-[#6e7682]">Total cases closed</p>
           </div>
 
           <div
             className={`rounded-2xl border p-5 ${
               pendingOfficers > 0
                 ? "border-amber-200 bg-amber-50"
-                : "border-[#e0d9cc] bg-[#faf8f4]"
+                : "border-[#edf1f7] bg-[#f7f9fc]"
             }`}
           >
             <div className="flex items-center justify-between">
-              <p className={`text-xs font-medium ${pendingOfficers > 0 ? "text-amber-800" : "text-[#78716c]"}`}>
+              <p className={`text-xs font-medium ${pendingOfficers > 0 ? "text-amber-800" : "text-[#6e7682]"}`}>
                 Officer Requests
               </p>
               <span
                 className={`flex h-8 w-8 items-center justify-center rounded-xl ${
-                  pendingOfficers > 0 ? "bg-amber-200" : "bg-[#e8e1d5]"
+                  pendingOfficers > 0 ? "bg-amber-200" : "bg-[#edf1f7]"
                 }`}
               >
                 <Users
-                  className={`h-4 w-4 ${pendingOfficers > 0 ? "text-amber-800" : "text-[#78716c]"}`}
+                  className={`h-4 w-4 ${pendingOfficers > 0 ? "text-amber-800" : "text-[#6e7682]"}`}
                 />
               </span>
             </div>
             <p
               className={`mt-3 font-mono text-4xl font-bold ${
-                pendingOfficers > 0 ? "text-amber-900" : "text-[#161614]"
+                pendingOfficers > 0 ? "text-amber-900" : "text-[#14161a]"
               }`}
             >
               {officers.isLoading ? "—" : pendingOfficers}
             </p>
-            <p className={`mt-1.5 text-xs ${pendingOfficers > 0 ? "text-amber-700" : "text-[#78716c]"}`}>
+            <p className={`mt-1.5 text-xs ${pendingOfficers > 0 ? "text-amber-700" : "text-[#6e7682]"}`}>
               {pendingOfficers > 0 ? "Awaiting your approval" : "No pending requests"}
             </p>
           </div>
@@ -442,8 +458,8 @@ export default function DepartmentDashboardPage() {
           {/* Officer registrations */}
           <section className="space-y-4 lg:col-span-2">
             <div>
-              <h2 className="text-base font-bold text-[#161614]">Officer Registrations</h2>
-              <p className="mt-0.5 text-xs text-[#78716c]">
+              <h2 className="text-base font-bold text-[#14161a]">Officer Registrations</h2>
+              <p className="mt-0.5 text-xs text-[#6e7682]">
                 Approval grants access to the officer workbench.
               </p>
             </div>
@@ -466,17 +482,17 @@ export default function DepartmentDashboardPage() {
                 {[1, 2].map((i) => (
                   <div
                     key={i}
-                    className="h-20 animate-pulse rounded-2xl border border-[#e0d9cc] bg-[#f0ebe2]"
+                    className="h-20 animate-pulse rounded-2xl border border-[#edf1f7] bg-[#eef2f7]"
                   />
                 ))}
               </div>
             )}
 
             {!officers.isLoading && officers.data?.length === 0 && (
-              <div className="rounded-2xl border border-dashed border-[#d6cfc2] bg-[#faf8f4] p-8 text-center">
-                <Users className="mx-auto h-8 w-8 text-[#c8c0b4]" />
-                <p className="mt-3 text-sm font-medium text-[#78716c]">No pending registrations</p>
-                <p className="mt-1 text-xs text-[#a8a29e]">
+              <div className="rounded-2xl border border-dashed border-[#e2e8f0] bg-[#f7f9fc] p-8 text-center">
+                <Users className="mx-auto h-8 w-8 text-[#c5cbd6]" />
+                <p className="mt-3 text-sm font-medium text-[#6e7682]">No pending registrations</p>
+                <p className="mt-1 text-xs text-[#9aa2ae]">
                   New officer requests will appear here for approval.
                 </p>
               </div>
@@ -495,8 +511,8 @@ export default function DepartmentDashboardPage() {
 
             <div className="pt-2">
               <div className="mb-3">
-                <h3 className="text-sm font-bold text-[#161614]">Approved Officers</h3>
-                <p className="mt-0.5 text-xs text-[#78716c]">
+                <h3 className="text-sm font-bold text-[#14161a]">Approved Officers</h3>
+                <p className="mt-0.5 text-xs text-[#6e7682]">
                   Workload is used for automatic least-loaded assignment.
                 </p>
               </div>
@@ -509,13 +525,13 @@ export default function DepartmentDashboardPage() {
               )}
 
               {officerRoster.isLoading && (
-                <div className="h-24 animate-pulse rounded-2xl border border-[#e0d9cc] bg-[#f0ebe2]" />
+                <div className="h-24 animate-pulse rounded-2xl border border-[#edf1f7] bg-[#eef2f7]" />
               )}
 
               {!officerRoster.isLoading && officerRoster.data?.length === 0 && (
-                <div className="rounded-2xl border border-dashed border-[#d6cfc2] bg-[#faf8f4] p-6 text-center">
-                  <Users className="mx-auto h-7 w-7 text-[#c8c0b4]" />
-                  <p className="mt-2 text-xs font-medium text-[#78716c]">No approved officers</p>
+                <div className="rounded-2xl border border-dashed border-[#e2e8f0] bg-[#f7f9fc] p-6 text-center">
+                  <Users className="mx-auto h-7 w-7 text-[#c5cbd6]" />
+                  <p className="mt-2 text-xs font-medium text-[#6e7682]">No approved officers</p>
                 </div>
               )}
 
@@ -531,15 +547,15 @@ export default function DepartmentDashboardPage() {
           <section className="space-y-4 lg:col-span-3">
             <div className="flex items-center justify-between">
               <div>
-                <h2 className="text-base font-bold text-[#161614]">Department Cases</h2>
-                <p className="mt-0.5 text-xs text-[#78716c]">
+                <h2 className="text-base font-bold text-[#14161a]">Department Cases</h2>
+                <p className="mt-0.5 text-xs text-[#6e7682]">
                   All grievances routed to your department
                 </p>
               </div>
               {allCases.length > 8 && (
                 <Link
                   href="/officer/queue"
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#cf6d39] hover:underline"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#5a8bd6] hover:underline"
                 >
                   View all <ArrowRight className="h-3.5 w-3.5" />
                 </Link>
@@ -588,17 +604,17 @@ export default function DepartmentDashboardPage() {
                 {[1, 2, 3].map((i) => (
                   <div
                     key={i}
-                    className="h-20 animate-pulse rounded-2xl border border-[#e0d9cc] bg-[#f0ebe2]"
+                    className="h-20 animate-pulse rounded-2xl border border-[#edf1f7] bg-[#eef2f7]"
                   />
                 ))}
               </div>
             )}
 
             {!grievances.isLoading && allCases.length === 0 && (
-              <div className="rounded-2xl border border-dashed border-[#d6cfc2] bg-[#faf8f4] p-8 text-center">
-                <FolderOpen className="mx-auto h-8 w-8 text-[#c8c0b4]" />
-                <p className="mt-3 text-sm font-medium text-[#78716c]">No cases yet</p>
-                <p className="mt-1 text-xs text-[#a8a29e]">
+              <div className="rounded-2xl border border-dashed border-[#e2e8f0] bg-[#f7f9fc] p-8 text-center">
+                <FolderOpen className="mx-auto h-8 w-8 text-[#c5cbd6]" />
+                <p className="mt-3 text-sm font-medium text-[#6e7682]">No cases yet</p>
+                <p className="mt-1 text-xs text-[#9aa2ae]">
                   Cases assigned to this department will appear here.
                 </p>
               </div>
@@ -607,14 +623,14 @@ export default function DepartmentDashboardPage() {
             <div className="space-y-3">
               {allCases.slice(0, 8).map((item) => {
                 const statusClass =
-                  STATUS_STYLES[item.status] || "bg-[#ede8de] text-[#57534e] border-[#dfd8cc]";
+                  STATUS_STYLES[item.status] || "bg-[#ede8de] text-[#5f6773] border-[#dfd8cc]";
                 return (
                   <article
                     key={item.id}
-                    className="rounded-2xl border border-[#e0d9cc] bg-white p-4 shadow-sm transition-colors hover:border-[#cf6d39]/40"
+                    className="rounded-2xl border border-[#edf1f7] bg-white p-4 shadow-sm transition-colors hover:border-[#5a8bd6]/40"
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2">
-                      <span className="font-mono text-sm font-bold text-[#161614]">
+                      <span className="font-mono text-sm font-bold text-[#14161a]">
                         {item.tracking_code}
                       </span>
                       <span
@@ -623,16 +639,19 @@ export default function DepartmentDashboardPage() {
                         {item.status === "Pending Human Review" ? "Specialist Review" : item.status}
                       </span>
                     </div>
-                    <p className="mt-2 text-sm text-[#292524] line-clamp-2">
-                      {item.ai_summary || item.category_id}
+                    <p className="mt-2 font-semibold text-sm text-[#14161a] line-clamp-2">
+                      {categoryTitleMap.get(item.category_id) ||
+                        (item.ai_summary && !item.ai_summary.startsWith("A citizen has reported")
+                          ? item.ai_summary
+                          : item.category_id)}
                     </p>
-                    <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#78716c]">
+                    <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#6e7682]">
                       {item.broad_location_taluka && (
                         <span>{item.broad_location_taluka}</span>
                       )}
                       <span>
                         Assigned to{" "}
-                        <span className="font-medium text-[#44403c]">
+                        <span className="font-medium text-[#374151]">
                           {item.assigned_to_label || "department queue"}
                         </span>
                       </span>

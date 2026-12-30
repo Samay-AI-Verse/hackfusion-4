@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
@@ -26,7 +26,7 @@ function routeForRole(role: Role): string {
 }
 
 const INPUT_CLASS =
-  "w-full rounded-xl border border-[#ddd6ca] bg-white px-4 py-2.5 text-sm text-[#161614] placeholder:text-[#a39a8d] outline-none transition focus:border-[#cf6d39] focus:ring-4 focus:ring-[#cf6d39]/10";
+  "w-full rounded-xl border border-[#e2e8f0] bg-white px-4 py-2.5 text-sm text-[#14161a] placeholder:text-[#a39a8d] outline-none transition focus:border-[#5a8bd6] focus:ring-4 focus:ring-[#5a8bd6]/10";
 
 export function RegisterPortal() {
   const { user, loading, setSession } = useAuth();
@@ -213,7 +213,7 @@ export function RegisterPortal() {
 
   if (loading || !roleReady || user) {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-[#f3efe8] text-sm text-[#786f64]">
+      <div className="flex min-h-dvh items-center justify-center bg-[#f4f6f9] text-sm text-[#6e7682]">
         Loading registration...
       </div>
     );
@@ -230,28 +230,28 @@ export function RegisterPortal() {
 
   if (!role) {
     return (
-      <main className="min-h-dvh bg-[#f3efe8] px-4 py-6 sm:px-6 sm:py-10">
-        <div className="mx-auto max-w-3xl overflow-hidden rounded-[2rem] border border-[#e5ded2] bg-[#faf8f4] shadow-[0_24px_80px_-42px_rgba(45,37,27,0.35)]">
+      <main className="min-h-dvh bg-[#f4f6f9] px-4 py-6 sm:px-6 sm:py-10">
+        <div className="mx-auto max-w-3xl overflow-hidden rounded-[2rem] border border-[#edf1f7] bg-[#f7f9fc] shadow-[0_24px_80px_-42px_rgba(45,37,27,0.35)]">
           <header className="flex items-center justify-between border-b border-[#e9e2d7] px-6 py-4 sm:px-8">
-            <Link href="/login" className="inline-flex items-center gap-2 text-sm font-semibold text-[#5c554b] hover:text-[#b95c2b]">
+            <Link href="/login" className="inline-flex items-center gap-2 text-sm font-semibold text-[#5c554b] hover:text-[#4273be]">
               <ArrowLeft className="h-4 w-4" />
               Back to sign in
             </Link>
             {googleRegistration && email && (
-              <span className="truncate rounded-full border border-[#ddd6ca] bg-white px-3 py-1 text-xs font-medium text-[#5c554b]">
+              <span className="truncate rounded-full border border-[#e2e8f0] bg-white px-3 py-1 text-xs font-medium text-[#5c554b]">
                 {email}
               </span>
             )}
           </header>
 
           <div className="px-6 py-8 sm:px-10 sm:py-10">
-            <p className="text-xs font-semibold uppercase tracking-wider text-[#b95c2b]">
+            <p className="text-xs font-semibold uppercase tracking-wider text-[#4273be]">
               {googleRegistration ? "Complete Google Setup" : "Create Account"}
             </p>
-            <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-[#161614] sm:text-3xl">
+            <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-[#14161a] sm:text-3xl">
               Choose how you want to continue
             </h1>
-            <p className="mt-2 text-sm leading-relaxed text-[#786f64]">
+            <p className="mt-2 text-sm leading-relaxed text-[#6e7682]">
               Select whether you are registering as a Citizen or requesting a Department account.
             </p>
 
@@ -266,38 +266,38 @@ export function RegisterPortal() {
                 suppressHydrationWarning
                 type="button"
                 onClick={() => selectRole("CITIZEN")}
-                className="group flex flex-col items-start rounded-2xl border border-[#dfd7ca] bg-white p-6 text-left transition hover:border-[#cf6d39] hover:shadow-md"
+                className="group flex flex-col items-start rounded-2xl border border-[#dfd7ca] bg-white p-6 text-left transition hover:border-[#5a8bd6] hover:shadow-md"
               >
-                <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#f9e7dc] text-[#b95c2b] transition group-hover:bg-[#cf6d39] group-hover:text-white">
+                <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#f9e7dc] text-[#4273be] transition group-hover:bg-[#5a8bd6] group-hover:text-white">
                   <UserRound className="h-5 w-5" />
                 </span>
-                <h2 className="mt-4 text-base font-bold text-[#161614]">Citizen Account</h2>
-                <p className="mt-1.5 text-xs leading-relaxed text-[#786f64]">
+                <h2 className="mt-4 text-base font-bold text-[#14161a]">Citizen Account</h2>
+                <p className="mt-1.5 text-xs leading-relaxed text-[#6e7682]">
                   Submit civic grievances in Marathi, Hindi, Hinglish, or English and track live progress.
                 </p>
-                <span className="mt-4 text-xs font-semibold text-[#b95c2b]">Continue as Citizen →</span>
+                <span className="mt-4 text-xs font-semibold text-[#4273be]">Continue as Citizen →</span>
               </button>
 
               <button
                 suppressHydrationWarning
                 type="button"
                 onClick={() => selectRole("DEPARTMENT")}
-                className="group flex flex-col items-start rounded-2xl border border-[#dfd7ca] bg-white p-6 text-left transition hover:border-[#cf6d39] hover:shadow-md"
+                className="group flex flex-col items-start rounded-2xl border border-[#dfd7ca] bg-white p-6 text-left transition hover:border-[#5a8bd6] hover:shadow-md"
               >
-                <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#efebe3] text-[#292524] transition group-hover:bg-[#23211e] group-hover:text-white">
+                <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#efebe3] text-[#1f2937] transition group-hover:bg-[#121316] group-hover:text-white">
                   <Building2 className="h-5 w-5" />
                 </span>
-                <h2 className="mt-4 text-base font-bold text-[#161614]">Department Account</h2>
-                <p className="mt-1.5 text-xs leading-relaxed text-[#786f64]">
+                <h2 className="mt-4 text-base font-bold text-[#14161a]">Department Account</h2>
+                <p className="mt-1.5 text-xs leading-relaxed text-[#6e7682]">
                   Request official department access to manage assigned grievances and field officers (requires Admin approval).
                 </p>
-                <span className="mt-4 text-xs font-semibold text-[#292524]">Continue as Department →</span>
+                <span className="mt-4 text-xs font-semibold text-[#1f2937]">Continue as Department →</span>
               </button>
             </div>
 
-            <div className="mt-6 rounded-xl border border-[#e5ded2] bg-[#f6f2eb] px-4 py-3 text-xs leading-relaxed text-[#5c554b]">
-              <strong className="text-[#292524]">Field Officer?</strong> Officer logins are created by your Department Head or Admin.{" "}
-              <Link href="/login" className="font-semibold text-[#b95c2b] hover:underline">
+            <div className="mt-6 rounded-xl border border-[#edf1f7] bg-[#f6f2eb] px-4 py-3 text-xs leading-relaxed text-[#5c554b]">
+              <strong className="text-[#1f2937]">Field Officer?</strong> Officer logins are created by your Department Head or Admin.{" "}
+              <Link href="/login" className="font-semibold text-[#4273be] hover:underline">
                 Sign in with your email &amp; password
               </Link>
               .
@@ -311,8 +311,8 @@ export function RegisterPortal() {
   const departmentRole = role === "DEPARTMENT";
 
   return (
-    <main className="h-dvh overflow-y-auto bg-[#f3efe8] px-3 py-3 sm:px-5 sm:py-4 lg:overflow-hidden">
-      <div className="mx-auto flex min-h-full max-w-5xl flex-col overflow-hidden rounded-[2rem] border border-[#e5ded2] bg-[#faf8f4] shadow-[0_24px_80px_-42px_rgba(45,37,27,0.35)] lg:h-full lg:min-h-0">
+    <main className="h-dvh overflow-y-auto bg-[#f4f6f9] px-3 py-3 sm:px-5 sm:py-4 lg:overflow-hidden">
+      <div className="mx-auto flex min-h-full max-w-5xl flex-col overflow-hidden rounded-[2rem] border border-[#edf1f7] bg-[#f7f9fc] shadow-[0_24px_80px_-42px_rgba(45,37,27,0.35)] lg:h-full lg:min-h-0">
         <header className="flex shrink-0 items-center justify-between gap-3 border-b border-[#e9e2d7] px-5 py-3 sm:px-8">
           <button
             suppressHydrationWarning
@@ -326,12 +326,12 @@ export function RegisterPortal() {
                 googleRegistration ? "/register?source=google" : "/register"
               );
             }}
-            className="inline-flex items-center gap-2 text-sm font-semibold text-[#5c554b] hover:text-[#b95c2b]"
+            className="inline-flex items-center gap-2 text-sm font-semibold text-[#5c554b] hover:text-[#4273be]"
           >
             <ArrowLeft className="h-4 w-4" />
             Change role
           </button>
-          <Link href="/login" className="text-xs font-semibold text-[#786f64] hover:text-[#b95c2b]">
+          <Link href="/login" className="text-xs font-semibold text-[#6e7682] hover:text-[#4273be]">
             Back to sign in
           </Link>
         </header>
@@ -342,13 +342,13 @@ export function RegisterPortal() {
               <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
                 <CheckCircle2 className="h-8 w-8" />
               </span>
-              <h1 className="mt-4 text-2xl font-bold tracking-tight text-[#161614] sm:text-3xl">
+              <h1 className="mt-4 text-2xl font-bold tracking-tight text-[#14161a] sm:text-3xl">
                 Request received
               </h1>
-              <p className="mt-3 text-sm leading-relaxed text-[#786f64]">{success}</p>
+              <p className="mt-3 text-sm leading-relaxed text-[#6e7682]">{success}</p>
               <Link
                 href="/login"
-                className="mt-5 inline-flex items-center justify-center rounded-xl bg-[#23211e] px-6 py-3 text-sm font-semibold text-white transition hover:bg-[#3a3631]"
+                className="mt-5 inline-flex items-center justify-center rounded-xl bg-[#121316] px-6 py-3 text-sm font-semibold text-white transition hover:bg-[#3a3631]"
               >
                 Go to sign in
               </Link>
@@ -356,13 +356,13 @@ export function RegisterPortal() {
           ) : (
             <div className="mx-auto max-w-3xl">
               <div>
-                <p className="text-sm font-semibold text-[#b95c2b]">
+                <p className="text-sm font-semibold text-[#4273be]">
                   {departmentRole ? "DEPARTMENT ACCOUNT" : "CITIZEN ACCOUNT"}
                 </p>
-                <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#161614] sm:text-3xl">
+                <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#14161a] sm:text-3xl">
                   Create your account
                 </h1>
-                <p className="mt-2 text-sm leading-relaxed text-[#786f64]">
+                <p className="mt-2 text-sm leading-relaxed text-[#6e7682]">
                   {departmentRole
                     ? "Enter your details and select your department. Access is enabled after approval."
                     : "Add your details to report civic issues and follow their progress."}
@@ -418,8 +418,8 @@ export function RegisterPortal() {
                   <label htmlFor="mobile" className="mb-1 block text-sm font-semibold text-[#3f3b36]">
                     Mobile number
                   </label>
-                  <div className="flex overflow-hidden rounded-xl border border-[#ddd6ca] bg-white transition focus-within:border-[#cf6d39] focus-within:ring-4 focus-within:ring-[#cf6d39]/10">
-                    <span className="flex items-center border-r border-[#e5ded2] bg-[#f4f0e8] px-4 text-sm font-semibold text-[#71695e]">
+                  <div className="flex overflow-hidden rounded-xl border border-[#e2e8f0] bg-white transition focus-within:border-[#5a8bd6] focus-within:ring-4 focus-within:ring-[#5a8bd6]/10">
+                    <span className="flex items-center border-r border-[#edf1f7] bg-[#f4f0e8] px-4 text-sm font-semibold text-[#71695e]">
                       +91
                     </span>
                     <input
@@ -432,7 +432,7 @@ export function RegisterPortal() {
                       value={mobile}
                       onChange={(event) => setMobile(event.target.value.replace(/\D/g, "").slice(0, 10))}
                       placeholder="9876543210"
-                      className="w-full bg-transparent px-4 py-2.5 text-sm text-[#161614] outline-none placeholder:text-[#a39a8d]"
+                      className="w-full bg-transparent px-4 py-2.5 text-sm text-[#14161a] outline-none placeholder:text-[#a39a8d]"
                     />
                   </div>
                 </div>
@@ -547,7 +547,7 @@ export function RegisterPortal() {
                       required
                       checked={termsAccepted}
                       onChange={(event) => setTermsAccepted(event.target.checked)}
-                      className="mt-1 h-4 w-4 rounded border-[#cfc6b8] accent-[#b95c2b]"
+                      className="mt-1 h-4 w-4 rounded border-[#cfc6b8] accent-[#4273be]"
                     />
                     <span>
                       I agree to the Terms &amp; Conditions. My contact details may be used for grievance updates and follow-ups.
@@ -559,7 +559,7 @@ export function RegisterPortal() {
                   <button
                     type="submit"
                     disabled={submitting || (departmentRole && (departmentsLoading || departments.length === 0))}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#23211e] px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[#3a3631] disabled:cursor-not-allowed disabled:opacity-60"
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#121316] px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[#3a3631] disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
                     {submitting
@@ -568,9 +568,9 @@ export function RegisterPortal() {
                         ? "Submit department access request"
                         : "Create citizen account"}
                   </button>
-                  <p className="mt-3 text-center text-sm text-[#786f64]">
+                  <p className="mt-3 text-center text-sm text-[#6e7682]">
                     Already registered?{" "}
-                    <Link href="/login" className="font-semibold text-[#b95c2b] hover:underline">
+                    <Link href="/login" className="font-semibold text-[#4273be] hover:underline">
                       Sign in
                     </Link>
                   </p>

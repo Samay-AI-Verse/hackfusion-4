@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import React, { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -92,7 +92,7 @@ function formatSlaLabel(dueIso: string, status: string, nowMs: number) {
   return {
     text: label,
     overdue: false,
-    cls: hrs <= 24 ? "bg-amber-100 text-amber-800" : "bg-[#f0ebe2] text-[#57534e]",
+    cls: hrs <= 24 ? "bg-amber-100 text-amber-800" : "bg-[#eef2f7] text-[#5f6773]",
   };
 }
 
@@ -159,11 +159,17 @@ function AllComplaintsContent() {
     staleTime: 5 * 60_000,
   });
 
+  const categoriesQ = useQuery({
+    queryKey: ["categories-list"],
+    queryFn: api.listCategories,
+    staleTime: 10 * 60_000,
+  });
+
   const detailQ = useQuery({
     queryKey: ["complaint-drawer-detail", selectedId],
     queryFn: () => api.getGrievance(selectedId!),
     enabled: Boolean(selectedId),
-    staleTime: 15_000,
+    staleTime: 60_000,
   });
 
   const reassignMut = useMutation({
@@ -210,8 +216,21 @@ function AllComplaintsContent() {
     return m;
   }, [deptsQ.data]);
 
+  const categoryMap = useMemo(() => {
+    const m = new Map<string, { category: string; subcategory: string }>();
+    (categoriesQ.data || []).forEach((c) =>
+      m.set(c.category_id, { category: c.category, subcategory: c.subcategory })
+    );
+    return m;
+  }, [categoriesQ.data]);
+
   const nowMs = Date.now();
   const allRows = listQ.data || [];
+
+  const selectedRow = useMemo(
+    () => (selectedId ? allRows.find((r) => r.id === selectedId) || null : null),
+    [selectedId, allRows]
+  );
 
   const talukas = useMemo(() => {
     const set = new Set<string>();
@@ -399,7 +418,7 @@ function AllComplaintsContent() {
             className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
               sensitiveOnly
                 ? "border-rose-300 bg-rose-50 text-rose-800"
-                : "border-[#d6cfc2] bg-white text-[#44403c] hover:border-[#cf6d39]"
+                : "border-[#e2e8f0] bg-white text-[#374151] hover:border-[#5a8bd6]"
             }`}
           >
             <ShieldAlert className="h-3.5 w-3.5" />
@@ -410,7 +429,7 @@ function AllComplaintsContent() {
               suppressHydrationWarning
               type="button"
               onClick={clearFilters}
-              className="inline-flex items-center gap-1 rounded-full border border-[#d6cfc2] bg-white px-3 py-1.5 text-xs font-medium text-[#57534e] hover:border-[#cf6d39]"
+              className="inline-flex items-center gap-1 rounded-full border border-[#e2e8f0] bg-white px-3 py-1.5 text-xs font-medium text-[#5f6773] hover:border-[#5a8bd6]"
             >
               <RotateCcw className="h-3 w-3" />
               Clear
@@ -433,7 +452,7 @@ function AllComplaintsContent() {
                 setPage(1);
               },
               active: !attention && !statusFilter,
-              accent: "text-[#161614]",
+              accent: "text-[#14161a]",
             },
             {
               label: "Active Complaints",
@@ -445,7 +464,7 @@ function AllComplaintsContent() {
                 setPage(1);
               },
               active: statusFilter === "In Progress",
-              accent: "text-[#cf6d39]",
+              accent: "text-[#5a8bd6]",
             },
             {
               label: "Resolved Complaints",
@@ -479,25 +498,25 @@ function AllComplaintsContent() {
               onClick={c.onClick}
               className={`rounded-2xl border bg-white p-4 text-left shadow-xs transition ${
                 c.active
-                  ? "border-[#cf6d39] ring-2 ring-[#cf6d39]/15"
-                  : "border-[#e5ded2] hover:border-[#cfc6b7]"
+                  ? "border-[#5a8bd6] ring-2 ring-[#5a8bd6]/15"
+                  : "border-[#edf1f7] hover:border-[#cfc6b7]"
               }`}
             >
-              <p className="text-[11px] font-medium text-[#78716c]">{c.label}</p>
+              <p className="text-[11px] font-medium text-[#6e7682]">{c.label}</p>
               <p className={`mt-1 font-mono text-2xl font-bold ${c.accent}`}>{c.value}</p>
-              <p className="mt-0.5 text-[10px] text-[#8e887f]">{c.sub}</p>
+              <p className="mt-0.5 text-[10px] text-[#8b93a1]">{c.sub}</p>
             </button>
           ))}
         </div>
 
         {/* 2. Compact Needs Attention Strip (replaces giant 6-card wall!) */}
-        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-[#e5ded2] bg-[#faf8f4] px-4 py-2.5">
-          <span className="mr-1 text-[11px] font-bold uppercase tracking-wider text-[#78716c]">
+        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-[#edf1f7] bg-[#f7f9fc] px-4 py-2.5">
+          <span className="mr-1 text-[11px] font-bold uppercase tracking-wider text-[#6e7682]">
             Needs Attention
           </span>
           {([
             { id: "critical", label: "Critical / Overdue", count: counts.critical, Icon: AlertTriangle, tone: "text-rose-700" },
-            { id: "review", label: "Pending Human Review", count: counts.review, Icon: Clock, tone: "text-[#b95c2b]" },
+            { id: "review", label: "Pending Human Review", count: counts.review, Icon: Clock, tone: "text-[#4273be]" },
             { id: "unassigned", label: "Unassigned", count: counts.unassigned, Icon: UserX, tone: "text-slate-700" },
             { id: "reopened", label: "Reopened", count: counts.reopened, Icon: RotateCcw, tone: "text-amber-800" },
           ] as const).map(({ id, label, count, Icon, tone }) => {
@@ -513,13 +532,13 @@ function AllComplaintsContent() {
                 }}
                 className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition ${
                   act
-                    ? "border-[#24221f] bg-[#24221f] text-white"
-                    : "border-[#e0d8c8] bg-white text-[#292524] hover:border-[#cf6d39]"
+                    ? "border-[#121316] bg-[#121316] text-white"
+                    : "border-[#e0d8c8] bg-white text-[#1f2937] hover:border-[#5a8bd6]"
                 }`}
               >
-                <Icon className={`h-3.5 w-3.5 ${act ? "text-[#f2aa82]" : tone}`} />
+                <Icon className={`h-3.5 w-3.5 ${act ? "text-[#8fb3e8]" : tone}`} />
                 {label}
-                <span className={`font-mono text-[11px] ${act ? "text-white/80" : "text-[#78716c]"}`}>
+                <span className={`font-mono text-[11px] ${act ? "text-white/80" : "text-[#6e7682]"}`}>
                   {count}
                 </span>
               </button>
@@ -528,7 +547,7 @@ function AllComplaintsContent() {
         </div>
 
         {/* 3. Search & Advanced Filter Toolbar */}
-        <div className="space-y-2.5 rounded-2xl border border-[#e5ded2] bg-white p-3.5 shadow-xs">
+        <div className="space-y-2.5 rounded-2xl border border-[#edf1f7] bg-white p-3.5 shadow-xs">
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative min-w-[220px] flex-1">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#8c857a]" />
@@ -540,7 +559,7 @@ function AllComplaintsContent() {
                   setPage(1);
                 }}
                 placeholder="Search ID, description, area, department..."
-                className="w-full rounded-full border border-[#d6cfc2] bg-[#faf8f4] py-1.5 pl-9 pr-4 text-xs text-[#161614] placeholder:text-[#8c857a] focus:border-[#cf6d39] focus:bg-white focus:outline-none"
+                className="w-full rounded-full border border-[#e2e8f0] bg-[#f7f9fc] py-1.5 pl-9 pr-4 text-xs text-[#14161a] placeholder:text-[#8c857a] focus:border-[#5a8bd6] focus:bg-white focus:outline-none"
               />
             </div>
 
@@ -551,7 +570,7 @@ function AllComplaintsContent() {
                 setTalukaFilter(e.target.value);
                 setPage(1);
               }}
-              className="rounded-full border border-[#d6cfc2] bg-[#faf8f4] px-3 py-1.5 text-xs font-medium text-[#292524]"
+              className="rounded-full border border-[#e2e8f0] bg-[#f7f9fc] px-3 py-1.5 text-xs font-medium text-[#1f2937]"
             >
               <option value="">All Talukas</option>
               {talukas.map((t) => (
@@ -568,7 +587,7 @@ function AllComplaintsContent() {
                 setDeptFilter(e.target.value);
                 setPage(1);
               }}
-              className="rounded-full border border-[#d6cfc2] bg-[#faf8f4] px-3 py-1.5 text-xs font-medium text-[#292524]"
+              className="rounded-full border border-[#e2e8f0] bg-[#f7f9fc] px-3 py-1.5 text-xs font-medium text-[#1f2937]"
             >
               <option value="">All Departments</option>
               {(deptsQ.data || []).map((d) => (
@@ -585,7 +604,7 @@ function AllComplaintsContent() {
                 setPriorityFilter(e.target.value);
                 setPage(1);
               }}
-              className="rounded-full border border-[#d6cfc2] bg-[#faf8f4] px-3 py-1.5 text-xs font-medium text-[#292524]"
+              className="rounded-full border border-[#e2e8f0] bg-[#f7f9fc] px-3 py-1.5 text-xs font-medium text-[#1f2937]"
             >
               <option value="">All Priority</option>
               <option value="CRITICAL">Critical</option>
@@ -601,7 +620,7 @@ function AllComplaintsContent() {
                 setMonthFilter(e.target.value);
                 setPage(1);
               }}
-              className="rounded-full border border-[#d6cfc2] bg-[#faf8f4] px-3 py-1.5 text-xs font-medium text-[#292524]"
+              className="rounded-full border border-[#e2e8f0] bg-[#f7f9fc] px-3 py-1.5 text-xs font-medium text-[#1f2937]"
             >
               <option value="">All Months</option>
               {availableMonths.map((m) => (
@@ -615,7 +634,7 @@ function AllComplaintsContent() {
               suppressHydrationWarning
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as SortMode)}
-              className="rounded-full border border-[#d6cfc2] bg-[#faf8f4] px-3 py-1.5 text-xs font-semibold text-[#292524]"
+              className="rounded-full border border-[#e2e8f0] bg-[#f7f9fc] px-3 py-1.5 text-xs font-semibold text-[#1f2937]"
             >
               <option value="newest">Most Recent</option>
               <option value="urgent">Urgent First</option>
@@ -626,7 +645,7 @@ function AllComplaintsContent() {
           </div>
 
           {/* 4. Status Navigation with Live Counts */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#f0ebe2] pt-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#eef2f7] pt-2.5">
             <div className="flex flex-wrap items-center gap-1.5">
               {STATUS_TABS.map((tab) => {
                 const act = statusFilter === tab.key;
@@ -642,30 +661,30 @@ function AllComplaintsContent() {
                     }}
                     className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
                       act
-                        ? "bg-[#24221f] text-white"
-                        : "bg-[#f3efe8] text-[#57534e] hover:bg-[#e8e1d5]"
+                        ? "bg-[#121316] text-white"
+                        : "bg-[#f4f6f9] text-[#5f6773] hover:bg-[#edf1f7]"
                     }`}
                   >
                     {tab.label}{" "}
-                    <span className={`font-mono text-[10px] ${act ? "text-white/75" : "text-[#8e887f]"}`}>
+                    <span className={`font-mono text-[10px] ${act ? "text-white/75" : "text-[#8b93a1]"}`}>
                       {cnt}
                     </span>
                   </button>
                 );
               })}
             </div>
-            <span className="font-mono text-[11px] text-[#78716c]">
+            <span className="font-mono text-[11px] text-[#6e7682]">
               {filtered.length} matching
             </span>
           </div>
         </div>
 
         {/* 5. Main Complaint Table (compact fit — Status & Open visible without scrolling) */}
-        <div className="overflow-hidden rounded-2xl border border-[#e5ded2] bg-white shadow-xs">
+        <div className="overflow-hidden rounded-2xl border border-[#edf1f7] bg-white shadow-xs">
           <div className="overflow-x-auto">
             <table className="w-full table-auto border-collapse text-left text-xs">
               <thead>
-                <tr className="border-b border-[#ece5d8] bg-[#faf8f4] text-[10px] font-bold uppercase tracking-wider text-[#78716c]">
+                <tr className="border-b border-[#edf1f7] bg-[#f7f9fc] text-[10px] font-bold uppercase tracking-wider text-[#6e7682]">
                   <th className="px-2.5 py-2.5">Ticket</th>
                   <th className="px-2.5 py-2.5">Issue</th>
                   <th className="px-2.5 py-2.5">Area</th>
@@ -679,7 +698,7 @@ function AllComplaintsContent() {
               <tbody className="divide-y divide-[#f2ece2]">
                 {listQ.isLoading && (
                   <tr>
-                    <td colSpan={8} className="px-4 py-12 text-center text-[#78716c]">
+                    <td colSpan={8} className="px-4 py-12 text-center text-[#6e7682]">
                       Loading complaints…
                     </td>
                   </tr>
@@ -693,7 +712,7 @@ function AllComplaintsContent() {
                         suppressHydrationWarning
                         type="button"
                         onClick={() => listQ.refetch()}
-                        className="mt-3 rounded-full bg-[#24221f] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#cf6d39]"
+                        className="mt-3 rounded-full bg-[#121316] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#5a8bd6]"
                       >
                         Retry
                       </button>
@@ -702,7 +721,7 @@ function AllComplaintsContent() {
                 )}
                 {!listQ.isLoading && !listQ.isError && pageRows.length === 0 && (
                   <tr>
-                    <td colSpan={8} className="px-4 py-12 text-center text-[#78716c]">
+                    <td colSpan={8} className="px-4 py-12 text-center text-[#6e7682]">
                       No complaints match your current filters.
                     </td>
                   </tr>
@@ -728,15 +747,24 @@ function AllComplaintsContent() {
                     setDrawerErr(null);
                   };
 
+                  const prefetchTicket = () => {
+                    qc.prefetchQuery({
+                      queryKey: ["complaint-drawer-detail", g.id],
+                      queryFn: () => api.getGrievance(g.id),
+                      staleTime: 60_000,
+                    });
+                  };
+
                   return (
                     <tr
                       key={g.id}
+                      onMouseEnter={prefetchTicket}
                       onClick={openTicket}
                       className="cursor-pointer transition hover:bg-[#fdf9f4]"
                     >
                       <td className="whitespace-nowrap px-2.5 py-2.5">
                         <div className="flex items-center gap-1.5">
-                          <span className="font-mono text-[11px] font-bold text-[#161614]">
+                          <span className="font-mono text-[11px] font-bold text-[#14161a]">
                             {g.tracking_code}
                           </span>
                           {isNew && (
@@ -752,28 +780,31 @@ function AllComplaintsContent() {
                       </td>
                       <td className="max-w-[240px] px-2.5 py-2.5">
                         <p
-                          className="truncate font-semibold text-[#1c1917]"
-                          title={g.ai_summary || g.category_id}
+                          className="truncate font-semibold text-[#14161a]"
+                          title={categoryMap.get(g.category_id)?.subcategory || g.ai_summary || g.category_id}
                         >
-                          {g.ai_summary || g.category_id}
+                          {categoryMap.get(g.category_id)?.subcategory ||
+                            (g.ai_summary && !g.ai_summary.startsWith("A citizen has reported")
+                              ? g.ai_summary
+                              : g.category_id)}
                         </p>
-                        <p className="mt-0.5 flex items-center gap-1.5 truncate text-[10px] text-[#78716c]">
+                        <p className="mt-0.5 flex items-center gap-1.5 truncate text-[10px] text-[#6e7682]">
                           <span className="inline-flex items-center gap-1 truncate">
                             <User className="h-2.5 w-2.5 shrink-0" />
                             {g.citizen_display_name || "Citizen"}
                           </span>
                           {relatedCount > 0 && (
-                            <span className="shrink-0 rounded-full bg-[#f0ebe2] px-1.5 py-px font-medium text-[#57534e]">
+                            <span className="shrink-0 rounded-full bg-[#eef2f7] px-1.5 py-px font-medium text-[#5f6773]">
                               +{relatedCount} related
                             </span>
                           )}
                         </p>
                       </td>
-                      <td className="whitespace-nowrap px-2.5 py-2.5 text-[#57534e]">
+                      <td className="whitespace-nowrap px-2.5 py-2.5 text-[#5f6773]">
                         {g.broad_location_taluka}
                       </td>
                       <td
-                        className="max-w-[130px] truncate px-2.5 py-2.5 text-[#44403c]"
+                        className="max-w-[130px] truncate px-2.5 py-2.5 text-[#374151]"
                         title={deptNameMap.get(g.department_id) || g.department_id}
                       >
                         {deptShort}
@@ -797,7 +828,7 @@ function AllComplaintsContent() {
                             e.stopPropagation();
                             openTicket();
                           }}
-                          className="inline-flex items-center gap-1 rounded-full border border-[#d6cfc2] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#24221f] hover:border-[#cf6d39] hover:text-[#cf6d39]"
+                          className="inline-flex items-center gap-1 rounded-full border border-[#e2e8f0] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#121316] hover:border-[#5a8bd6] hover:text-[#5a8bd6]"
                         >
                           Open <ArrowRight className="h-3 w-3" />
                         </button>
@@ -811,7 +842,7 @@ function AllComplaintsContent() {
 
           {/* Pagination Footer */}
           {totalPages > 1 && (
-            <div className="flex items-center justify-between border-t border-[#ece5d8] bg-[#faf8f4] px-4 py-2.5 text-xs text-[#57534e]">
+            <div className="flex items-center justify-between border-t border-[#edf1f7] bg-[#f7f9fc] px-4 py-2.5 text-xs text-[#5f6773]">
               <span>
                 Page <strong>{safePage}</strong> of <strong>{totalPages}</strong>
               </span>
@@ -821,7 +852,7 @@ function AllComplaintsContent() {
                   type="button"
                   disabled={safePage <= 1}
                   onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  className="inline-flex items-center gap-1 rounded-full border border-[#d6cfc2] bg-white px-3 py-1 font-semibold disabled:opacity-40"
+                  className="inline-flex items-center gap-1 rounded-full border border-[#e2e8f0] bg-white px-3 py-1 font-semibold disabled:opacity-40"
                 >
                   <ChevronLeft className="h-3.5 w-3.5" /> Prev
                 </button>
@@ -830,7 +861,7 @@ function AllComplaintsContent() {
                   type="button"
                   disabled={safePage >= totalPages}
                   onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                  className="inline-flex items-center gap-1 rounded-full border border-[#d6cfc2] bg-white px-3 py-1 font-semibold disabled:opacity-40"
+                  className="inline-flex items-center gap-1 rounded-full border border-[#e2e8f0] bg-white px-3 py-1 font-semibold disabled:opacity-40"
                 >
                   Next <ChevronRight className="h-3.5 w-3.5" />
                 </button>
@@ -850,36 +881,38 @@ function AllComplaintsContent() {
             className="flex h-full w-full max-w-[460px] flex-col overflow-hidden bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-start justify-between gap-3 border-b border-[#ece5d8] px-5 py-4">
+            <div className="flex items-start justify-between gap-3 border-b border-[#edf1f7] px-5 py-4">
               <div className="min-w-0">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-[#78716c]">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-[#6e7682]">
                   Complaint Details
                 </p>
-                <h2 className="mt-0.5 truncate font-mono text-base font-bold text-[#161614]">
-                  {detailQ.data?.grievance.tracking_code || "Loading…"}
+                <h2 className="mt-0.5 truncate font-mono text-base font-bold text-[#14161a]">
+                  {detailQ.data?.grievance.tracking_code || selectedRow?.tracking_code || "Loading…"}
                 </h2>
               </div>
               <button
                 suppressHydrationWarning
                 type="button"
                 onClick={() => setSelectedId(null)}
-                className="rounded-lg p-1.5 text-[#78716c] hover:bg-[#f3efe8]"
+                className="rounded-lg p-1.5 text-[#6e7682] hover:bg-[#f4f6f9]"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
             <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
-              {detailQ.isLoading && (
+              {!detailQ.data && !selectedRow && detailQ.isLoading && (
                 <div className="space-y-3">
-                  <div className="h-20 animate-pulse rounded-xl bg-[#f3efe8]" />
-                  <div className="h-28 animate-pulse rounded-xl bg-[#f3efe8]" />
+                  <div className="h-20 animate-pulse rounded-xl bg-[#f4f6f9]" />
+                  <div className="h-28 animate-pulse rounded-xl bg-[#f4f6f9]" />
                 </div>
               )}
 
-              {detailQ.data && (() => {
+              {(detailQ.data?.grievance || selectedRow) && (() => {
                 const d = detailQ.data;
-                const g = d.grievance;
+                const g = d?.grievance || selectedRow!;
+                const catInfo = categoryMap.get(g.category_id);
+                const deptFullName = deptNameMap.get(g.department_id) || g.department_id;
                 return (
                   <>
                     <div className="flex flex-wrap items-center gap-2">
@@ -899,14 +932,17 @@ function AllComplaintsContent() {
                       </div>
                     )}
 
-                    {/* AI Case Summary Card — Auto-generates rich 3-4 line brief, raw message via toggle */}
+                    {/* AI Case Summary Card — Instant title/category + rich 3-4 line brief, raw message via toggle */}
                     <AiCaseSummaryCard
                       grievanceId={g.id}
+                      title={catInfo?.subcategory || g.category_id}
+                      categoryLabel={catInfo?.category || null}
+                      departmentLabel={deptFullName}
                       initialSummary={g.ai_summary}
-                      normalizedTextEn={d.normalized_text_en}
-                      complaintText={d.complaint_text}
+                      normalizedTextEn={d?.normalized_text_en}
+                      complaintText={d?.complaint_text}
                       reviewReason={formatReviewReason(g.policy_gate_reason)}
-                      submittedDateLabel={new Date(d.submission_date || g.created_at).toLocaleDateString("en-IN", {
+                      submittedDateLabel={new Date(d?.submission_date || g.created_at).toLocaleDateString("en-IN", {
                         day: "numeric",
                         month: "short",
                         year: "numeric",
@@ -914,11 +950,11 @@ function AllComplaintsContent() {
                     />
 
                     {/* Reporter, Location & Assignment */}
-                    <section className="grid grid-cols-2 gap-3 rounded-xl border border-[#ece5d8] p-4">
-                      <div className="col-span-2 flex items-center justify-between gap-2 border-b border-[#f0ebe2] pb-2.5">
+                    <section className="grid grid-cols-2 gap-3 rounded-xl border border-[#edf1f7] p-4">
+                      <div className="col-span-2 flex items-center justify-between gap-2 border-b border-[#eef2f7] pb-2.5">
                         <div>
-                          <p className="text-[10px] text-[#78716c]">Reported By</p>
-                          <p className="mt-0.5 font-semibold text-[#161614]">
+                          <p className="text-[10px] text-[#6e7682]">Reported By</p>
+                          <p className="mt-0.5 font-semibold text-[#14161a]">
                             {g.citizen_display_name || "Citizen"}
                           </p>
                         </div>
@@ -929,27 +965,27 @@ function AllComplaintsContent() {
                         )}
                       </div>
                       <div>
-                        <p className="text-[10px] text-[#78716c]">Area / Taluka</p>
-                        <p className="mt-0.5 font-semibold text-[#161614]">{g.broad_location_taluka}</p>
+                        <p className="text-[10px] text-[#6e7682]">Area / Taluka</p>
+                        <p className="mt-0.5 font-semibold text-[#14161a]">{g.broad_location_taluka}</p>
                         {g.broad_location_locality && g.broad_location_locality !== "Protected Locality" && (
-                          <p className="text-[11px] text-[#78716c]">{g.broad_location_locality}</p>
+                          <p className="text-[11px] text-[#6e7682]">{g.broad_location_locality}</p>
                         )}
                       </div>
                       <div>
-                        <p className="text-[10px] text-[#78716c]">Department</p>
-                        <p className="mt-0.5 font-semibold text-[#161614]">
-                          {deptNameMap.get(g.department_id) || g.department_id}
+                        <p className="text-[10px] text-[#6e7682]">Department</p>
+                        <p className="mt-0.5 font-semibold text-[#14161a]">
+                          {deptFullName}
                         </p>
                       </div>
                       <div>
-                        <p className="text-[10px] text-[#78716c]">Assigned To</p>
-                        <p className="mt-0.5 font-semibold text-[#161614]">
+                        <p className="text-[10px] text-[#6e7682]">Assigned To</p>
+                        <p className="mt-0.5 font-semibold text-[#14161a]">
                           {g.assigned_to_label || "Unassigned queue"}
                         </p>
                       </div>
                       <div>
-                        <p className="text-[10px] text-[#78716c]">Due Date</p>
-                        <p className="mt-0.5 font-mono font-semibold text-[#161614]">
+                        <p className="text-[10px] text-[#6e7682]">Due Date</p>
+                        <p className="mt-0.5 font-mono font-semibold text-[#14161a]">
                           {new Date(g.due_at).toLocaleDateString("en-IN", {
                             day: "numeric",
                             month: "short",
@@ -959,12 +995,12 @@ function AllComplaintsContent() {
                       </div>
                     </section>
 
-                    {d.attachments && d.attachments.length > 0 && (
+                    {d && d.attachments && d.attachments.length > 0 && (
                       <AttachmentGallery attachments={d.attachments} />
                     )}
 
                     {/* Duplicate / Repeated Issue Indicators */}
-                    {d.duplicate_candidates.length > 0 && (
+                    {d && d.duplicate_candidates.length > 0 && (
                       <section className="rounded-xl border border-[#e3c7b5] bg-[#fdf3ec] p-3.5">
                         <p className="font-bold text-[#9a3f15]">
                           {d.duplicate_candidates.length} possible similar complaint(s) nearby
@@ -974,10 +1010,10 @@ function AllComplaintsContent() {
                             <Link
                               key={dup.grievance_id}
                               href={`/officer/grievances/${dup.grievance_id}`}
-                              className="flex justify-between rounded-lg bg-white px-2.5 py-1.5 text-[11px] hover:border-[#cf6d39]"
+                              className="flex justify-between rounded-lg bg-white px-2.5 py-1.5 text-[11px] hover:border-[#5a8bd6]"
                             >
                               <span className="font-mono font-bold">{dup.tracking_code}</span>
-                              <span className="text-[#b95c2b]">
+                              <span className="text-[#4273be]">
                                 {Math.round(dup.similarity_score * 100)}% match
                               </span>
                             </Link>
@@ -988,15 +1024,15 @@ function AllComplaintsContent() {
 
                     {/* Admin Management Actions */}
                     {isAdmin && (
-                      <section className="space-y-2.5 rounded-xl border border-[#e3dcd0] bg-[#faf8f4] p-4">
-                        <p className="text-[10px] font-bold uppercase tracking-wider text-[#78716c]">
-                          {d.pending_approval ? "Human Review Action" : "Reassign Department"}
+                      <section className="space-y-2.5 rounded-xl border border-[#e3dcd0] bg-[#f7f9fc] p-4">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-[#6e7682]">
+                          {d?.pending_approval ? "Human Review Action" : "Reassign Department"}
                         </p>
                         <select
                           suppressHydrationWarning
                           value={overrideDept}
                           onChange={(e) => setOverrideDept(e.target.value)}
-                          className="w-full rounded-lg border border-[#d6cfc2] bg-white px-3 py-2 text-xs"
+                          className="w-full rounded-lg border border-[#e2e8f0] bg-white px-3 py-2 text-xs"
                         >
                           {(deptsQ.data || []).map((dept) => (
                             <option key={dept.department_id} value={dept.department_id}>
@@ -1009,9 +1045,9 @@ function AllComplaintsContent() {
                           value={reassignReason}
                           onChange={(e) => setReassignReason(e.target.value)}
                           placeholder="Reason / note for audit trail..."
-                          className="w-full rounded-lg border border-[#d6cfc2] bg-white px-3 py-2 text-xs"
+                          className="w-full rounded-lg border border-[#e2e8f0] bg-white px-3 py-2 text-xs"
                         />
-                        {d.pending_approval ? (
+                        {d?.pending_approval ? (
                           <div className="flex flex-wrap gap-2">
                             <button
                               suppressHydrationWarning
@@ -1020,7 +1056,7 @@ function AllComplaintsContent() {
                               onClick={() =>
                                 decideMut.mutate({ approvalId: d.pending_approval!.id, decision: "APPROVE" })
                               }
-                              className="rounded-full bg-[#24221f] px-4 py-1.5 font-semibold text-white hover:bg-[#cf6d39]"
+                              className="rounded-full bg-[#121316] px-4 py-1.5 font-semibold text-white hover:bg-[#5a8bd6]"
                             >
                               Approve
                             </button>
@@ -1031,7 +1067,7 @@ function AllComplaintsContent() {
                               onClick={() =>
                                 decideMut.mutate({ approvalId: d.pending_approval!.id, decision: "REASSIGN" })
                               }
-                              className="rounded-full border border-[#d6cfc2] bg-white px-4 py-1.5 font-semibold text-[#292524]"
+                              className="rounded-full border border-[#e2e8f0] bg-white px-4 py-1.5 font-semibold text-[#1f2937]"
                             >
                               Reassign
                             </button>
@@ -1042,7 +1078,7 @@ function AllComplaintsContent() {
                             type="button"
                             disabled={reassignMut.isPending || overrideDept === g.department_id}
                             onClick={() => reassignMut.mutate()}
-                            className="rounded-full bg-[#24221f] px-4 py-1.5 font-semibold text-white hover:bg-[#cf6d39] disabled:opacity-40"
+                            className="rounded-full bg-[#121316] px-4 py-1.5 font-semibold text-white hover:bg-[#5a8bd6] disabled:opacity-40"
                           >
                             Update Department
                           </button>
@@ -1052,18 +1088,21 @@ function AllComplaintsContent() {
 
                     {/* Clean Activity History */}
                     <section className="space-y-2">
-                      <p className="text-[10px] font-bold uppercase tracking-wider text-[#78716c]">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-[#6e7682]">
                         Activity History
                       </p>
-                      {d.audit_logs.map((a) => (
-                        <div key={a.id} className="rounded-lg border border-[#ece5d8] bg-white p-2.5">
-                          <div className="flex items-center justify-between gap-2 font-semibold text-[#161614]">
+                      {!d && detailQ.isLoading && (
+                        <div className="h-14 animate-pulse rounded-lg bg-[#f4f6f9]" />
+                      )}
+                      {d && d.audit_logs.map((a) => (
+                        <div key={a.id} className="rounded-lg border border-[#edf1f7] bg-white p-2.5">
+                          <div className="flex items-center justify-between gap-2 font-semibold text-[#14161a]">
                             <span>{formatTimelineTitle(a.action_type)}</span>
-                            <span className="text-[10px] font-medium text-[#78716c]">
+                            <span className="text-[10px] font-medium text-[#6e7682]">
                               {formatTimelineActor(a.actor)}
                             </span>
                           </div>
-                          <p className="mt-0.5 text-[11px] leading-relaxed text-[#57534e]">
+                          <p className="mt-0.5 text-[11px] leading-relaxed text-[#5f6773]">
                             {formatReasoningSummary(a.reasoning_summary)}
                           </p>
                         </div>
@@ -1074,16 +1113,16 @@ function AllComplaintsContent() {
                     <section className="grid grid-cols-2 gap-2 pt-1">
                       <Link
                         href={`/admin/graph?q=${encodeURIComponent(g.tracking_code)}`}
-                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#d6cfc2] bg-white px-3 py-2 font-semibold text-[#292524] hover:border-[#cf6d39]"
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#e2e8f0] bg-white px-3 py-2 font-semibold text-[#1f2937] hover:border-[#5a8bd6]"
                       >
-                        <GitBranch className="h-3.5 w-3.5 text-[#cf6d39]" />
+                        <GitBranch className="h-3.5 w-3.5 text-[#5a8bd6]" />
                         Incident Graph
                       </Link>
                       <Link
                         href={`/admin/departments/${encodeURIComponent(g.department_id)}`}
-                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#d6cfc2] bg-white px-3 py-2 font-semibold text-[#292524] hover:border-[#cf6d39]"
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#e2e8f0] bg-white px-3 py-2 font-semibold text-[#1f2937] hover:border-[#5a8bd6]"
                       >
-                        <Building2 className="h-3.5 w-3.5 text-[#cf6d39]" />
+                        <Building2 className="h-3.5 w-3.5 text-[#5a8bd6]" />
                         Department
                       </Link>
                     </section>
@@ -1093,10 +1132,10 @@ function AllComplaintsContent() {
             </div>
 
             {selectedId && (
-              <div className="border-t border-[#ece5d8] p-4">
+              <div className="border-t border-[#edf1f7] p-4">
                 <Link
                   href={`/officer/grievances/${selectedId}`}
-                  className="flex w-full items-center justify-center gap-2 rounded-full bg-[#24221f] py-2.5 text-xs font-semibold text-white transition hover:bg-[#cf6d39]"
+                  className="flex w-full items-center justify-center gap-2 rounded-full bg-[#121316] py-2.5 text-xs font-semibold text-white transition hover:bg-[#5a8bd6]"
                 >
                   Open Full Case Page <ExternalLink className="h-3.5 w-3.5" />
                 </Link>
@@ -1113,7 +1152,7 @@ export default function OfficerQueuePage() {
   return (
     <Suspense
       fallback={
-        <div className="flex min-h-dvh items-center justify-center bg-[#f3efe8] text-sm text-[#78716c]">
+        <div className="flex min-h-dvh items-center justify-center bg-[#f4f6f9] text-sm text-[#6e7682]">
           Loading complaints…
         </div>
       }

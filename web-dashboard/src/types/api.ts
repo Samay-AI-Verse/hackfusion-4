@@ -24,6 +24,7 @@ export interface UserProfile {
   full_name: string;
   role: Role;
   department_id: string | null;
+  department_ids?: string[];
   preferred_language: string;
   account_status: AccountStatus;
   gender?: string | null;
@@ -44,6 +45,8 @@ export interface OfficialAccountItem {
   role: "DEPARTMENT" | "OFFICER";
   department_id: string;
   department_name: string;
+  department_ids?: string[];
+  department_names?: string[];
   account_status: AccountStatus;
   created_at: string;
 }

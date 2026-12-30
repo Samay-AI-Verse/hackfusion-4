@@ -46,27 +46,50 @@ def ensure_staff_whatsapp_contact(session: Session, user: User) -> WhatsAppConta
     phone = _canonical_phone(user.phone_number)
     if len(phone) != 12 or not phone.startswith("91"):
         return None
-    contact = session.scalar(select(WhatsAppContact).where(WhatsAppContact.user_id == user.id))
-    if contact is None:
-        contact = session.scalar(select(WhatsAppContact).where(WhatsAppContact.phone_number == phone))
-    if contact is None:
-        contact = WhatsAppContact(
-            phone_number=phone,
-            user_id=user.id,
-            display_name=user.full_name,
-            onboarding_state="ACTIVE",
-            whatsapp_opted_in=True,
-        )
-        session.add(contact)
-        session.flush()
-    elif contact.user_id == user.id:
-        contact.phone_number = phone
-        contact.display_name = user.full_name
-        contact.whatsapp_opted_in = True
-        if contact.onboarding_state in {"CONSENT", "NAME"}:
-            contact.onboarding_state = "ACTIVE"
-        session.flush()
-    return contact
+    try:
+        with session.begin_nested():
+            contact = session.scalar(select(WhatsAppContact).where(WhatsAppContact.user_id == user.id))
+            phone_owner = session.scalar(select(WhatsAppContact).where(WhatsAppContact.phone_number == phone))
+            if contact is None:
+                if phone_owner is not None:
+                    if phone_owner.user_id is None:
+                        phone_owner.user_id = user.id
+                        phone_owner.display_name = user.full_name
+                        phone_owner.whatsapp_opted_in = True
+                        phone_owner.onboarding_state = "ACTIVE"
+                        session.flush()
+                    return phone_owner
+                contact = WhatsAppContact(
+                    phone_number=phone,
+                    user_id=user.id,
+                    display_name=user.full_name,
+                    onboarding_state="ACTIVE",
+                    whatsapp_opted_in=True,
+                )
+                session.add(contact)
+                session.flush()
+            else:
+                if phone_owner is not None and phone_owner.id != contact.id and phone_owner.user_id is None:
+                    # Adopt the unlinked contact matching the official's current phone number.
+                    session.delete(contact)
+                    session.flush()
+                    phone_owner.user_id = user.id
+                    phone_owner.display_name = user.full_name
+                    phone_owner.whatsapp_opted_in = True
+                    phone_owner.onboarding_state = "ACTIVE"
+                    session.flush()
+                    return phone_owner
+                if phone_owner is None or phone_owner.id == contact.id:
+                    contact.phone_number = phone
+                contact.display_name = user.full_name
+                contact.whatsapp_opted_in = True
+                if contact.onboarding_state in {"CONSENT", "NAME"}:
+                    contact.onboarding_state = "ACTIVE"
+                session.flush()
+            return contact
+    except Exception as exc:
+        logger.warning("Skipping WhatsApp contact sync for user %s: %s", user.id, exc)
+        return None
 
 
 def queue_staff_whatsapp_message(
@@ -75,14 +98,19 @@ def queue_staff_whatsapp_message(
     user: User,
     event_key: str,
     text: str,
+    buttons: list[dict[str, str]] | None = None,
 ) -> bool:
-    """Queue a direct WhatsApp message to an officer/department user's registered mobile number."""
+    """Queue a direct WhatsApp message (with optional quick-reply buttons) to an officer/department user's mobile."""
     contact = ensure_staff_whatsapp_contact(session, user)
     recipient_phone = contact.phone_number if contact is not None else _canonical_phone(user.phone_number or "")
     if len(recipient_phone) != 12 or not recipient_phone.startswith("91"):
         return False
     if session.scalar(select(NotificationDelivery.id).where(NotificationDelivery.event_key == event_key)):
         return False
+    clean_buttons = _normalize_buttons(buttons)
+    payload: dict[str, object] = {"text": text[:4000]}
+    if clean_buttons:
+        payload["buttons"] = clean_buttons
     session.add(
         NotificationDelivery(
             event_key=event_key,
@@ -90,7 +118,7 @@ def queue_staff_whatsapp_message(
             recipient_address=recipient_phone,
             channel="WHATSAPP",
             template_key="session_text",
-            payload={"text": text[:4000]},
+            payload=payload,
         )
     )
     return True
@@ -105,15 +133,23 @@ def _enqueue(
     channel: str,
     template_key: str,
     payload: dict[str, str],
+    recipient_address: str | None = None,
 ) -> None:
     if session.scalar(select(NotificationDelivery.id).where(NotificationDelivery.event_key == event_key)):
+        return
+    resolved_address = (
+        recipient_address
+        if recipient_address is not None
+        else (recipient.email if channel == "EMAIL" else _whatsapp_address(session, recipient))
+    )
+    if not resolved_address:
         return
     session.add(
         NotificationDelivery(
             event_key=event_key,
             grievance_id=grievance.id,
             recipient_user_id=recipient.id,
-            recipient_address=recipient.email if channel == "EMAIL" else _whatsapp_address(session, recipient),
+            recipient_address=resolved_address,
             channel=channel,
             template_key=template_key,
             payload=payload,
@@ -122,10 +158,41 @@ def _enqueue(
 
 
 def _whatsapp_address(session: Session, user: User) -> str:
+    # For officials, always prefer the current valid phone_number on their user profile.
+    if user.role in {"OFFICER", "DEPARTMENT"} and user.phone_number:
+        canonical = _canonical_phone(user.phone_number)
+        if len(canonical) == 12 and canonical.startswith("91"):
+            return canonical
     contact = session.scalar(select(WhatsAppContact).where(WhatsAppContact.user_id == user.id))
     if contact is not None:
         return contact.phone_number
     return _canonical_phone(user.phone_number or "")
+
+
+def _resolve_citizen_whatsapp_contact(session: Session, citizen: User) -> WhatsAppContact | None:
+    """Find an opted-in WhatsAppContact for a citizen, including an opted-in guest row matching their phone."""
+    contact = session.scalar(select(WhatsAppContact).where(WhatsAppContact.user_id == citizen.id))
+    if contact is not None:
+        return contact
+    if not citizen.phone_number:
+        return None
+    phone = _canonical_phone(citizen.phone_number)
+    if len(phone) != 12 or not phone.startswith("91"):
+        return None
+    phone_contact = session.scalar(
+        select(WhatsAppContact).where(
+            WhatsAppContact.phone_number == phone,
+            WhatsAppContact.whatsapp_opted_in.is_(True),
+        )
+    )
+    if phone_contact is None:
+        return None
+    if phone_contact.user_id is None:
+        return phone_contact
+    owner = session.get(User, phone_contact.user_id)
+    if owner is not None and owner.is_whatsapp_guest:
+        return phone_contact
+    return None
 
 
 def _canonical_phone(value: str) -> str:
@@ -178,18 +245,42 @@ def queue_grievance_notifications(
         if updated_at is not None
         else f"{grievance.status}:{datetime.now(timezone.utc).isoformat()}"
     )
+    raw_summary = (
+        getattr(grievance, "english_summary", None)
+        or getattr(grievance, "complaint_text", None)
+        or getattr(grievance, "raw_input_text", None)
+        or ""
+    ).strip()
+    summary = " ".join(raw_summary.split())[:240]
+    location = ", ".join(
+        part.strip()
+        for part in (grievance.broad_location_locality, grievance.broad_location_taluka)
+        if part and part.strip()
+    )
+    due_at = getattr(grievance, "due_at", None)
+    due_date = due_at.strftime("%d %b %Y") if due_at is not None else ""
     base_payload = {
         "tracking_code": grievance.tracking_code,
         "status": grievance.status,
         "department": department_name,
         "assigned_to": grievance.assigned_to_label or department_name,
         "category": grievance.category_id,
+        "priority": grievance.priority,
+        "location": location or "Nanded",
+        "due_date": due_date,
+        "summary": summary,
+        "citizen_name": citizen.full_name if citizen is not None else "Citizen",
         "language": _locale(citizen.preferred_language if citizen else "en"),
     }
 
     if citizen is not None:
-        contact = session.scalar(select(WhatsAppContact).where(WhatsAppContact.user_id == citizen.id))
-        citizen_payload = {**base_payload, "name": citizen.full_name}
+        contact = _resolve_citizen_whatsapp_contact(session, citizen)
+        # Keep personal officer names private from citizen-facing WhatsApp messages.
+        citizen_payload = {
+            **base_payload,
+            "name": citizen.full_name,
+            "assigned_to": f"{department_name} Officer",
+        }
         if event == "submitted":
             if citizen.email_notifications_enabled and parseaddr(citizen.email)[1]:
                 _enqueue(
@@ -212,7 +303,11 @@ def queue_grievance_notifications(
                 payload=citizen_payload,
             )
 
-        whatsapp_origin = contact is not None and contact.active_draft_id == grievance.draft_id
+        whatsapp_origin = (
+            contact is not None
+            and grievance.draft_id is not None
+            and contact.active_draft_id == grievance.draft_id
+        )
         if (
             contact is not None
             and contact.whatsapp_opted_in
@@ -227,6 +322,7 @@ def queue_grievance_notifications(
                 channel="WHATSAPP",
                 template_key="citizen_submitted",
                 payload=citizen_payload,
+                recipient_address=contact.phone_number,
             )
         elif contact is not None and contact.whatsapp_opted_in and event != "submitted":
             _enqueue(
@@ -237,6 +333,7 @@ def queue_grievance_notifications(
                 channel="WHATSAPP",
                 template_key="citizen_status",
                 payload=citizen_payload,
+                recipient_address=contact.phone_number,
             )
 
     if event not in {"submitted", "assignment"}:
@@ -452,31 +549,133 @@ def _send_whatsapp(settings: BackendSettings, delivery: NotificationDelivery) ->
         if not template_name:
             if delivery.template_key == "staff_assignment":
                 prio = str(payload.get("priority", "MEDIUM")).upper()
-                header = (
-                    f"🚨 URGENT [{prio}] COMPLAINT ASSIGNED!"
-                    if prio == "CRITICAL"
-                    else (
-                        f"⚠️ [{prio}] New complaint assigned to you."
-                        if prio == "HIGH"
-                        else "A new complaint has been assigned to you on SamadhanSetu."
+                action = str(payload.get("action", "ACCEPT")).upper()
+                action_token = str(payload.get("action_token", "")).strip()
+                tracking_code = str(payload.get("tracking_code", "")).strip()
+                department = str(payload.get("department", "your department")).strip()
+                is_department = action == "ACK"
+                if is_department:
+                    header = (
+                        f"🚨 URGENT [{prio}] New complaint for {department}"
+                        if prio == "CRITICAL"
+                        else (
+                            f"⚠️ [{prio}] New complaint received for {department}"
+                            if prio == "HIGH"
+                            else f"🏢 New complaint received for {department}"
+                        )
                     )
-                )
-                text_body = (
-                    f"Hi Officer {payload.get('name', '')},\n"
-                    f"{header}\n\n"
-                    f"Tracking ID: {payload.get('tracking_code', '')}\n"
-                    f"Department: {payload.get('department', '')}\n"
-                    f"Category: {payload.get('category', '')}\n"
-                    f"Priority: {prio}\n"
-                    f"Location: {payload.get('location', '')}\n\n"
-                    f"Reply {payload.get('action', 'ACCEPT')} {payload.get('action_token', '')} "
-                    "to acknowledge, or open the SamadhanSetu Officer app."
-                )
+                    lines = [
+                        f"Hi {payload.get('name', 'Department Head')},",
+                        header,
+                        "",
+                        f"*Tracking ID:* {tracking_code}",
+                        f"*Assigned Officer:* {payload.get('assigned_to', department)}",
+                        f"*Priority:* {prio}",
+                        f"*Location:* {payload.get('location', '')}",
+                    ]
+                    btn_title = "Acknowledge"
+                    prompt_line = "Tap *Acknowledge* below to confirm receipt, or *Check Status* for live progress."
+                else:
+                    header = (
+                        f"🚨 URGENT [{prio}] COMPLAINT ASSIGNED TO YOU"
+                        if prio == "CRITICAL"
+                        else (
+                            f"⚠️ [{prio}] New complaint assigned to you"
+                            if prio == "HIGH"
+                            else "📋 New complaint assigned to you on LokSetu"
+                        )
+                    )
+                    lines = [
+                        f"Hi {payload.get('name', 'Officer')},",
+                        header,
+                        "",
+                        f"*Tracking ID:* {tracking_code}",
+                        f"*Department:* {department}",
+                        f"*Priority:* {prio}",
+                        f"*Location:* {payload.get('location', '')}",
+                    ]
+                    btn_title = "Accept Case"
+                    prompt_line = "Tap *Accept Case* below to take charge, or *Check Status* for live progress."
+
+                if payload.get("due_date"):
+                    lines.append(f"*Due Date:* {payload.get('due_date')}")
+                if payload.get("summary"):
+                    lines.append(f"*Issue:* {payload.get('summary')}")
+                lines.extend(["", prompt_line])
+                text_body = "\n".join(lines)[:1024]
+                buttons = []
+                if action_token:
+                    buttons.append({"id": f"{action} {action_token}", "title": btn_title})
+                if tracking_code:
+                    buttons.append({"id": f"STATUS {tracking_code}", "title": "Check Status"})
+                else:
+                    buttons.append({"id": "STATUS", "title": "Check Status"})
+                clean_buttons = _normalize_buttons(buttons)
+                if clean_buttons and len(text_body) <= 1024:
+                    body = {
+                        "messaging_product": "whatsapp",
+                        "to": delivery.recipient_address,
+                        "type": "interactive",
+                        "interactive": {
+                            "type": "button",
+                            "body": {"text": text_body},
+                            "action": {
+                                "buttons": [
+                                    {"type": "reply", "reply": {"id": b["id"], "title": b["title"]}}
+                                    for b in clean_buttons
+                                ]
+                            },
+                        },
+                    }
+                else:
+                    body = {
+                        "messaging_product": "whatsapp",
+                        "to": delivery.recipient_address,
+                        "type": "text",
+                        "text": {"preview_url": False, "body": text_body[:4000]},
+                    }
+            elif delivery.template_key == "citizen_submitted":
+                dept_label = str(payload.get("department", "Assigned Department")).strip()
+                lines = [
+                    f"Namaste {payload.get('name', 'Citizen')},",
+                    "✅ Your complaint has been registered on LokSetu!",
+                    "",
+                    f"*Tracking ID:* {payload.get('tracking_code', '')}",
+                    f"*Department:* {dept_label}",
+                    f"*Assigned To:* {dept_label} Officer",
+                    f"*Location:* {payload.get('location', '')}",
+                    f"*Status:* {payload.get('status', 'Submitted')}",
+                ]
+                if payload.get("due_date"):
+                    lines.append(f"*Expected Due Date:* {payload.get('due_date')}")
+                if payload.get("summary"):
+                    lines.append(f"*Issue:* {payload.get('summary')}")
+                lines.extend([
+                    "",
+                    f"Reply *TRACK {payload.get('tracking_code', '')}* or *STATUS* anytime for updates.",
+                ])
                 body = {
                     "messaging_product": "whatsapp",
                     "to": delivery.recipient_address,
                     "type": "text",
-                    "text": {"preview_url": False, "body": text_body[:4000]},
+                    "text": {"preview_url": False, "body": "\n".join(lines)[:4000]},
+                }
+            elif delivery.template_key == "citizen_status":
+                lines = [
+                    f"Namaste {payload.get('name', 'Citizen')},",
+                    f"🔔 Update on your complaint *{payload.get('tracking_code', '')}*:",
+                    "",
+                    f"*Status:* {payload.get('status', 'Updated')}",
+                    f"*Department:* {payload.get('department', '')}",
+                    f"*Location:* {payload.get('location', '')}",
+                    "",
+                    f"Reply *TRACK {payload.get('tracking_code', '')}* for full details.",
+                ]
+                body = {
+                    "messaging_product": "whatsapp",
+                    "to": delivery.recipient_address,
+                    "type": "text",
+                    "text": {"preview_url": False, "body": "\n".join(lines)[:4000]},
                 }
             else:
                 raise RuntimeError(f"WhatsApp template is not configured: {delivery.template_key}.")
@@ -524,6 +723,23 @@ def _send_whatsapp(settings: BackendSettings, delivery: NotificationDelivery) ->
     return str(messages[0]["id"]) if messages and messages[0].get("id") else None
 
 
+def _format_delivery_error(exc: Exception) -> str:
+    if isinstance(exc, httpx.HTTPStatusError):
+        status_code = exc.response.status_code
+        try:
+            data = exc.response.json()
+            err = data.get("error") if isinstance(data, dict) else None
+            if isinstance(err, dict):
+                code = err.get("code")
+                msg = str(err.get("message") or "").strip()
+                if code or msg:
+                    return f"HTTP {status_code} [{code}]: {msg}"[:240]
+        except Exception:
+            pass
+        return f"HTTPStatusError({status_code}): delivery failed"[:240]
+    return f"{type(exc).__name__}: delivery failed"[:240]
+
+
 def _retry_at(attempts: int) -> datetime:
     return datetime.now(timezone.utc) + timedelta(seconds=min(3600, 15 * 2 ** min(attempts, 8)))
 
@@ -560,14 +776,14 @@ def _deliver_one(session: Session, settings: BackendSettings) -> bool:
         failed = session.get(NotificationDelivery, delivery_id)
         if failed is None:
             raise
-        failed.last_error = f"{type(exc).__name__}: delivery failed"[:240]
+        failed.last_error = _format_delivery_error(exc)
         if failed.attempts >= MAX_DELIVERY_ATTEMPTS:
             failed.status = "FAILED"
-            logger.error("Notification delivery %s failed after retries (%s).", failed.id, type(exc).__name__)
+            logger.error("Notification delivery %s failed after retries (%s).", failed.id, failed.last_error)
         else:
             failed.status = "RETRY"
             failed.next_attempt_at = _retry_at(failed.attempts)
-            logger.warning("Notification delivery %s will retry (%s).", failed.id, type(exc).__name__)
+            logger.warning("Notification delivery %s will retry (%s).", failed.id, failed.last_error)
         session.commit()
         return True
 

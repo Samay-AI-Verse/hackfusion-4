@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import React, { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
@@ -31,7 +31,7 @@ function GraphContent() {
   return (
     <AdminShell requiredRoles={["ADMIN"]} hideHeader fullBleed>
       {grievancesQ.isLoading || deptsQ.isLoading ? (
-        <div className="flex h-full w-full items-center justify-center bg-[#f3efe8] text-sm text-[#78716c]">
+        <div className="flex h-full w-full items-center justify-center bg-[#f4f6f9] text-sm text-[#6e7682]">
           Loading incident graph…
         </div>
       ) : (
@@ -49,7 +49,7 @@ export default function AdminGraphPage() {
   return (
     <Suspense
       fallback={
-        <div className="flex min-h-dvh items-center justify-center bg-[#f3efe8] text-sm text-[#78716c]">
+        <div className="flex min-h-dvh items-center justify-center bg-[#f4f6f9] text-sm text-[#6e7682]">
           Loading incident graph…
         </div>
       }

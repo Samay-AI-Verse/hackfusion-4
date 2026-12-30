@@ -33,6 +33,7 @@ from app.schemas.auth import (
     RegisterRequest,
     SwitchToCitizenRequest,
     TokenResponse,
+    UpdateOfficialAccountRequest,
     UserProfile,
 )
 from app.services import auth_service
@@ -136,6 +137,16 @@ def decide_officer_request(
     return auth_service.decide_officer_account(db, account_id, req, actor)
 
 
+@router.patch("/users/{account_id}", response_model=OfficerRosterItem)
+def update_official_user(
+    account_id: uuid.UUID,
+    req: UpdateOfficialAccountRequest,
+    db: Session = Depends(get_db),
+    actor: AuthenticatedUser = Depends(require_roles("DEPARTMENT", "ADMIN")),
+) -> OfficerRosterItem:
+    return auth_service.update_official_account(db, account_id, req, actor)
+
+
 @router.post("/login", response_model=TokenResponse)
 def login(
     req: LoginRequest,
@@ -197,12 +208,20 @@ def me(
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> UserProfile:
     db_user = db.get(User, user.id)
+    dept_ids = (
+        auth_service._load_user_departments_map(db, [db_user]).get(user.id, ([], []))[0]
+        if db_user is not None
+        else []
+    )
+    if not dept_ids and user.department_id:
+        dept_ids = [user.department_id]
     return UserProfile(
         id=user.id,
         email=user.email,
         full_name=user.full_name,
         role=user.role,  # type: ignore[arg-type]
         department_id=user.department_id,
+        department_ids=dept_ids,
         preferred_language=user.preferred_language,
         account_status=user.account_status,  # type: ignore[arg-type]
         gender=db_user.gender if db_user else None,

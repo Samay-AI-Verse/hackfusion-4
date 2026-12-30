@@ -78,6 +78,10 @@ class GrievanceCategory(Base):
     policy_note: Mapped[str] = mapped_column(Text, nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # Extension 01: dynamic schema & escalation metadata
+    required_fields: Mapped[str] = mapped_column(String(512), nullable=False, default="")
+    evidence_mode: Mapped[str] = mapped_column(String(32), nullable=False, default="default")
+    escalation_hours: Mapped[str] = mapped_column(String(32), nullable=False, default="24|12")
 
     department: Mapped[Department] = relationship(back_populates="categories")
 
@@ -130,6 +134,21 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
+class UserDepartment(Base):
+    """Many-to-many mapping allowing an Officer to belong to multiple departments."""
+
+    __tablename__ = "user_departments"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    department_id: Mapped[str] = mapped_column(
+        String(16), ForeignKey("departments.department_id", ondelete="CASCADE"), primary_key=True
+    )
+    is_primary: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
 class GrievanceDraft(Base):
     __tablename__ = "grievance_drafts"
 
@@ -147,6 +166,10 @@ class GrievanceDraft(Base):
     langfuse_trace_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="DRAFT")  # DRAFT | CONFIRMED | EXPIRED
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # Extension 05: silent citizen reminders & urgent flagging
+    reminder_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_reminded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    silent_flagged_urgent: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
@@ -221,6 +244,18 @@ class Grievance(Base):
     citizen_feedback: Mapped[str] = mapped_column(String(64), nullable=False, default="Not yet provided")
     data_origin: Mapped[str] = mapped_column(String(32), nullable=False, default="LIVE_DEMO")
     langfuse_trace_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # Extension 01 & 07: live policy snapshot, dynamic answers, and escalation state
+    policy_version: Mapped[str] = mapped_column(String(16), nullable=False, default="V1")
+    answers_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    missing_required_fields: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    evidence_mode: Mapped[str] = mapped_column(String(32), nullable=False, default="default")
+    original_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    escalation_hours: Mapped[str] = mapped_column(String(32), nullable=False, default="24|12")
+    escalation_level: Mapped[str] = mapped_column(String(32), nullable=False, default="DUTY_OFFICER")
+    escalation_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    human_intervention_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    reminder_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_reminded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
@@ -555,3 +590,193 @@ class UserSession(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+# ---------------------------------------------------------------------------
+# HackFusion 4.0 Extensions (01 - 07)
+# ---------------------------------------------------------------------------
+
+
+class PolicyVersion(Base):
+    __tablename__ = "policy_versions"
+
+    version_code: Mapped[str] = mapped_column(String(16), primary_key=True)  # V1 | V2 | V3 | V4
+    label: Mapped[str] = mapped_column(String(120), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    source_path: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    snapshot_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    snapshot_payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    summary_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    activated_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class PolicyFieldDef(Base):
+    __tablename__ = "policy_field_defs"
+    __table_args__ = (UniqueConstraint("policy_version", "field_id", name="uq_policy_field_ver_id"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    policy_version: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    field_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    prompt: Mapped[str] = mapped_column(String(255), nullable=False)
+    field_type: Mapped[str] = mapped_column(String(24), nullable=False)  # text | integer | boolean | enum
+    constraint_spec: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+
+
+class LocalPolicyRule(Base):
+    __tablename__ = "local_policy_rules"
+    __table_args__ = (
+        UniqueConstraint("policy_version", "category_id", "taluka", name="uq_local_rule_ver_cat_taluka"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    policy_version: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    category_id: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    taluka: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    department_id: Mapped[str] = mapped_column(String(16), nullable=False)
+    sla_days: Mapped[int] = mapped_column(Integer, nullable=False)
+    require_review: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class PolicyChangeLog(Base):
+    __tablename__ = "policy_change_logs"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    policy_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    action: Mapped[str] = mapped_column(String(32), nullable=False)  # ACTIVATE | ROLLBACK | REJECTED | NOOP_IDEMPOTENT
+    status: Mapped[str] = mapped_column(String(24), nullable=False)  # SUCCESS | FAILED | NOOP
+    details_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class SecurityEvent(Base):
+    __tablename__ = "security_events"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    grievance_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("grievances.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    source_type: Mapped[str] = mapped_column(String(32), nullable=False)  # CITIZEN_INPUT | RETRIEVED_CASE | ACTION_GATE
+    severity: Mapped[str] = mapped_column(String(16), nullable=False, default="HIGH")  # LOW | MEDIUM | HIGH
+    blocked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    attack_types: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    redacted_excerpt: Mapped[str] = mapped_column(Text, nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    pii_masked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class GrievanceTask(Base):
+    __tablename__ = "grievance_tasks"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    grievance_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("grievances.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    task_code: Mapped[str] = mapped_column(String(32), nullable=False)
+    title: Mapped[str] = mapped_column(String(180), nullable=False)
+    department_id: Mapped[str] = mapped_column(String(16), nullable=False)
+    owner_label: Mapped[str] = mapped_column(String(160), nullable=False)
+    depends_on_task_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("grievance_tasks.id", ondelete="SET NULL"), nullable=True
+    )
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="READY")  # READY | BLOCKED | IN_PROGRESS | DONE | ESCALATED_LOOP
+    deadline_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    transfer_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    loop_detected: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    senior_officer_alerted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    progress_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False, default="initial")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class TaskTransferLog(Base):
+    __tablename__ = "task_transfer_logs"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    task_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("grievance_tasks.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    from_department_id: Mapped[str] = mapped_column(String(16), nullable=False)
+    to_department_id: Mapped[str] = mapped_column(String(16), nullable=False)
+    progress_changed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    blocked_as_loop: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class EvidenceVerification(Base):
+    __tablename__ = "evidence_verifications"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    grievance_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("grievances.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    before_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    after_sha256: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    before_dhash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    after_dhash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    after_filename: Mapped[str] = mapped_column(String(255), nullable=False, default="after.jpg")
+    storage_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    gps_distance_m: Mapped[float | None] = mapped_column(Float, nullable=True)
+    captured_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    matched_signals: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    suspicious_signals: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    uncertain_signals: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    verdict: Mapped[str] = mapped_column(String(32), nullable=False)  # PLAUSIBLE_REPAIR | NEEDS_HUMAN_REVIEW | INSUFFICIENT_EVIDENCE
+    explanation: Mapped[str] = mapped_column(Text, nullable=False)
+    human_review_status: Mapped[str] = mapped_column(String(24), nullable=False, default="PENDING_REVIEW")  # PENDING_REVIEW | APPROVED | REJECTED | REQUEST_MORE
+    reviewer_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class EscalationEvent(Base):
+    __tablename__ = "escalation_events"
+    __table_args__ = (UniqueConstraint("grievance_id", "trigger_key", name="uq_escalation_grv_trigger"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    grievance_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("grievances.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    trigger_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    trigger_type: Mapped[str] = mapped_column(String(32), nullable=False)  # DISPUTE | SLA_MISSED | HUMAN_INTERVENTION
+    from_level: Mapped[str] = mapped_column(String(32), nullable=False)
+    to_level: Mapped[str] = mapped_column(String(32), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    previous_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    new_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class PreventiveInspection(Base):
+    __tablename__ = "preventive_inspections"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    category_id: Mapped[str] = mapped_column(String(16), nullable=False)
+    taluka: Mapped[str] = mapped_column(String(80), nullable=False)
+    locality: Mapped[str] = mapped_column(String(120), nullable=False)
+    pattern_type: Mapped[str] = mapped_column(String(32), nullable=False)  # CHRONIC_RECURRING | BURST_DUPLICATE
+    case_ids: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    possible_root_cause: Mapped[str] = mapped_column(Text, nullable=False)
+    uncertainty_note: Mapped[str] = mapped_column(Text, nullable=False)
+    proposed_action: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="PROPOSED")  # PROPOSED | APPROVED | DISMISSED
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class SystemClockState(Base):
+    __tablename__ = "system_clock_state"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    offset_hours: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )

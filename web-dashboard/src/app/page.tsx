@@ -25,8 +25,8 @@ export default function HomePage() {
 
   if (loading || user) {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-[#f3efe8] text-sm text-[#786f64]">
-        Loading SamadhanSetu...
+      <div className="flex min-h-dvh items-center justify-center bg-[#f4f6f9] text-sm text-[#6e7682]">
+        Loading JanSparsh...
       </div>
     );
   }

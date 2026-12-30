@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
@@ -155,26 +155,26 @@ export default function DepartmentDetailPage() {
           <div className="flex items-center gap-3 min-w-0">
             <Link
               href="/admin/departments"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#d6cfc2] bg-white text-[#44403c] hover:border-[#cf6d39]"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#e2e8f0] bg-white text-[#374151] hover:border-[#5a8bd6]"
             >
               <ArrowLeft className="h-4 w-4" />
             </Link>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="truncate text-2xl font-bold tracking-tight text-[#161614]">
+                <h1 className="truncate text-2xl font-bold tracking-tight text-[#14161a]">
                   {d ? d.department_name : departmentId}
                 </h1>
-                <span className="rounded-full bg-[#e8e1d5] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#44403c]">
+                <span className="rounded-full bg-[#edf1f7] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#374151]">
                   {departmentId}
                 </span>
               </div>
-              {d && <p className="mt-0.5 truncate text-xs text-[#78716c]">{d.service_scope}</p>}
+              {d && <p className="mt-0.5 truncate text-xs text-[#6e7682]">{d.service_scope}</p>}
             </div>
           </div>
 
           <Link
             href={`/officer/queue?dept=${encodeURIComponent(departmentId)}`}
-            className="inline-flex items-center gap-1.5 rounded-full bg-[#24221f] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#cf6d39]"
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#121316] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#5a8bd6]"
           >
             Complaints Queue <ArrowRight className="h-3.5 w-3.5" />
           </Link>
@@ -200,8 +200,8 @@ export default function DepartmentDetailPage() {
               }}
               className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition ${
                 tab === id
-                  ? "bg-[#24221f] text-white"
-                  : "border border-[#d6cfc2] bg-white text-[#44403c] hover:border-[#cf6d39]"
+                  ? "bg-[#121316] text-white"
+                  : "border border-[#e2e8f0] bg-white text-[#374151] hover:border-[#5a8bd6]"
               }`}
             >
               <Icon className="h-3.5 w-3.5" />
@@ -237,48 +237,48 @@ export default function DepartmentDetailPage() {
                 <div
                   key={k.label}
                   className={`rounded-2xl border p-4 ${
-                    k.danger ? "border-rose-200 bg-rose-50/70" : "border-[#e3dcd0] bg-[#faf8f4]"
+                    k.danger ? "border-rose-200 bg-rose-50/70" : "border-[#e3dcd0] bg-[#f7f9fc]"
                   }`}
                 >
-                  <p className="text-xs font-medium text-[#78716c]">{k.label}</p>
-                  <p className="mt-1.5 font-mono text-3xl font-bold text-[#161614]">{k.value}</p>
-                  <p className="mt-1 text-xs text-[#78716c]">{k.sub}</p>
+                  <p className="text-xs font-medium text-[#6e7682]">{k.label}</p>
+                  <p className="mt-1.5 font-mono text-3xl font-bold text-[#14161a]">{k.value}</p>
+                  <p className="mt-1 text-xs text-[#6e7682]">{k.sub}</p>
                 </div>
               ))}
             </div>
 
             <div className="grid gap-4 lg:grid-cols-2">
-              <div className="rounded-2xl border border-[#e3dcd0] bg-[#faf8f4] p-5">
-                <h2 className="text-sm font-bold text-[#161614]">Department Head</h2>
+              <div className="rounded-2xl border border-[#e3dcd0] bg-[#f7f9fc] p-5">
+                <h2 className="text-sm font-bold text-[#14161a]">Department Head</h2>
                 {d.department_head ? (
                   <div className="mt-3 space-y-1 text-xs">
-                    <p className="text-base font-bold text-[#161614]">{d.department_head.full_name}</p>
-                    <p className="text-[#57534e]">{d.department_head.email}</p>
+                    <p className="text-base font-bold text-[#14161a]">{d.department_head.full_name}</p>
+                    <p className="text-[#5f6773]">{d.department_head.email}</p>
                     {d.department_head.designation && (
-                      <p className="text-[#78716c]">{d.department_head.designation}</p>
+                      <p className="text-[#6e7682]">{d.department_head.designation}</p>
                     )}
                   </div>
                 ) : (
-                  <p className="mt-3 text-xs text-[#78716c]">
+                  <p className="mt-3 text-xs text-[#6e7682]">
                     No Department Head appointed yet. Appoint one under Leadership &amp; Staff.
                   </p>
                 )}
               </div>
 
-              <div className="rounded-2xl border border-[#e3dcd0] bg-[#faf8f4] p-5">
-                <h2 className="text-sm font-bold text-[#161614]">Handled Categories &amp; SLAs</h2>
+              <div className="rounded-2xl border border-[#e3dcd0] bg-[#f7f9fc] p-5">
+                <h2 className="text-sm font-bold text-[#14161a]">Handled Categories &amp; SLAs</h2>
                 <div className="mt-3 flex flex-wrap gap-2">
                   {d.categories.map((c) => (
                     <span
                       key={c.category_id}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-[#e3dcd0] bg-white px-3 py-1 text-[11px] text-[#292524]"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-[#e3dcd0] bg-white px-3 py-1 text-[11px] text-[#1f2937]"
                     >
                       <span className="font-semibold">{c.subcategory}</span>
-                      <span className="font-mono text-[#78716c]">{c.sla_days}d</span>
+                      <span className="font-mono text-[#6e7682]">{c.sla_days}d</span>
                     </span>
                   ))}
                   {d.categories.length === 0 && (
-                    <p className="text-xs text-[#78716c]">No categories mapped yet.</p>
+                    <p className="text-xs text-[#6e7682]">No categories mapped yet.</p>
                   )}
                 </div>
               </div>
@@ -287,13 +287,13 @@ export default function DepartmentDetailPage() {
         )}
 
         {d && tab === "staff" && (
-          <div className="space-y-4 rounded-2xl border border-[#e3dcd0] bg-[#faf8f4] p-5">
+          <div className="space-y-4 rounded-2xl border border-[#e3dcd0] bg-[#f7f9fc] p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-sm font-bold text-[#161614]">
+                <h2 className="text-sm font-bold text-[#14161a]">
                   Leadership &amp; Officers ({d.staff.length})
                 </h2>
-                <p className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-[#78716c]">
+                <p className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-[#6e7682]">
                   <ShieldCheck className="h-3.5 w-3.5 text-emerald-700" />
                   {isAdmin ? "Admin can add officers, appoint Head & manage staff" : "Department Head can add and manage officers"}
                 </p>
@@ -305,7 +305,7 @@ export default function DepartmentDetailPage() {
                   setErr(null);
                   setShowAddOfficer((v) => !v);
                 }}
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#24221f] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#cf6d39]"
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#121316] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#5a8bd6]"
               >
                 {showAddOfficer ? <X className="h-3.5 w-3.5" /> : <UserPlus className="h-3.5 w-3.5" />}
                 {showAddOfficer ? "Cancel" : "Add Officer"}
@@ -327,7 +327,7 @@ export default function DepartmentDetailPage() {
                   placeholder="Officer full name"
                   value={officerForm.full_name}
                   onChange={(e) => setOfficerForm((p) => ({ ...p, full_name: e.target.value }))}
-                  className="rounded-lg border border-[#d6cfc2] bg-[#faf8f4] px-3 py-2 text-xs text-[#161614] outline-none focus:border-[#cf6d39]"
+                  className="rounded-lg border border-[#e2e8f0] bg-[#f7f9fc] px-3 py-2 text-xs text-[#14161a] outline-none focus:border-[#5a8bd6]"
                 />
                 <input
                   suppressHydrationWarning
@@ -336,7 +336,7 @@ export default function DepartmentDetailPage() {
                   placeholder="Email address"
                   value={officerForm.email}
                   onChange={(e) => setOfficerForm((p) => ({ ...p, email: e.target.value }))}
-                  className="rounded-lg border border-[#d6cfc2] bg-[#faf8f4] px-3 py-2 text-xs text-[#161614] outline-none focus:border-[#cf6d39]"
+                  className="rounded-lg border border-[#e2e8f0] bg-[#f7f9fc] px-3 py-2 text-xs text-[#14161a] outline-none focus:border-[#5a8bd6]"
                 />
                 <input
                   suppressHydrationWarning
@@ -351,7 +351,7 @@ export default function DepartmentDetailPage() {
                       phone_number: e.target.value.replace(/\D/g, "").slice(0, 10),
                     }))
                   }
-                  className="rounded-lg border border-[#d6cfc2] bg-[#faf8f4] px-3 py-2 text-xs text-[#161614] outline-none focus:border-[#cf6d39]"
+                  className="rounded-lg border border-[#e2e8f0] bg-[#f7f9fc] px-3 py-2 text-xs text-[#14161a] outline-none focus:border-[#5a8bd6]"
                 />
                 <input
                   suppressHydrationWarning
@@ -361,21 +361,21 @@ export default function DepartmentDetailPage() {
                   placeholder="Temporary password (min 8 chars)"
                   value={officerForm.password}
                   onChange={(e) => setOfficerForm((p) => ({ ...p, password: e.target.value }))}
-                  className="rounded-lg border border-[#d6cfc2] bg-[#faf8f4] px-3 py-2 text-xs text-[#161614] outline-none focus:border-[#cf6d39]"
+                  className="rounded-lg border border-[#e2e8f0] bg-[#f7f9fc] px-3 py-2 text-xs text-[#14161a] outline-none focus:border-[#5a8bd6]"
                 />
                 <input
                   suppressHydrationWarning
                   placeholder="Designation (optional)"
                   value={officerForm.designation}
                   onChange={(e) => setOfficerForm((p) => ({ ...p, designation: e.target.value }))}
-                  className="rounded-lg border border-[#d6cfc2] bg-[#faf8f4] px-3 py-2 text-xs text-[#161614] outline-none focus:border-[#cf6d39]"
+                  className="rounded-lg border border-[#e2e8f0] bg-[#f7f9fc] px-3 py-2 text-xs text-[#14161a] outline-none focus:border-[#5a8bd6]"
                 />
                 <input
                   suppressHydrationWarning
                   placeholder="Employee ID (optional)"
                   value={officerForm.employee_id}
                   onChange={(e) => setOfficerForm((p) => ({ ...p, employee_id: e.target.value }))}
-                  className="rounded-lg border border-[#d6cfc2] bg-[#faf8f4] px-3 py-2 text-xs text-[#161614] outline-none focus:border-[#cf6d39]"
+                  className="rounded-lg border border-[#e2e8f0] bg-[#f7f9fc] px-3 py-2 text-xs text-[#14161a] outline-none focus:border-[#5a8bd6]"
                 />
                 <div className="sm:col-span-2 lg:col-span-3">
                   <button
@@ -392,14 +392,14 @@ export default function DepartmentDetailPage() {
             )}
 
             {d.staff.length === 0 ? (
-              <p className="mt-6 rounded-xl border border-dashed border-[#d6cfc2] bg-white p-8 text-center text-xs text-[#78716c]">
+              <p className="mt-6 rounded-xl border border-dashed border-[#e2e8f0] bg-white p-8 text-center text-xs text-[#6e7682]">
                 No staff accounts registered for this department yet.
               </p>
             ) : (
               <div className="mt-4 overflow-x-auto">
                 <table className="w-full border-collapse text-left text-xs">
                   <thead>
-                    <tr className="border-b border-[#e6dfd4] text-[11px] font-semibold uppercase tracking-wider text-[#78716c]">
+                    <tr className="border-b border-[#e6dfd4] text-[11px] font-semibold uppercase tracking-wider text-[#6e7682]">
                       <th className="py-2.5 pr-4">Name</th>
                       <th className="py-2.5 pr-4">Role</th>
                       <th className="py-2.5 pr-4">Status</th>
@@ -407,15 +407,15 @@ export default function DepartmentDetailPage() {
                       <th className="py-2.5 text-right">Actions</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#eee8dc]">
+                  <tbody className="divide-y divide-[#edf1f7]">
                     {d.staff.map((u) => (
                       <tr key={u.id}>
                         <td className="py-3 pr-4">
-                          <p className="font-semibold text-[#161614]">{u.full_name}</p>
-                          <p className="text-[11px] text-[#78716c]">{u.email}</p>
+                          <p className="font-semibold text-[#14161a]">{u.full_name}</p>
+                          <p className="text-[11px] text-[#6e7682]">{u.email}</p>
                         </td>
                         <td className="py-3 pr-4">
-                          <span className="rounded-full bg-[#efe9de] px-2.5 py-0.5 text-[10px] font-bold text-[#44403c]">
+                          <span className="rounded-full bg-[#efe9de] px-2.5 py-0.5 text-[10px] font-bold text-[#374151]">
                             {u.role === "DEPARTMENT" ? "Department Head" : "Officer"}
                           </span>
                         </td>
@@ -446,7 +446,7 @@ export default function DepartmentDetailPage() {
                                 type="button"
                                 disabled={staffMut.isPending}
                                 onClick={() => staffMut.mutate({ userId: u.id, role: "DEPARTMENT" })}
-                                className="rounded-full border border-[#d6cfc2] bg-white px-2.5 py-1 text-[10px] font-semibold text-[#292524] hover:border-[#cf6d39]"
+                                className="rounded-full border border-[#e2e8f0] bg-white px-2.5 py-1 text-[10px] font-semibold text-[#1f2937] hover:border-[#5a8bd6]"
                               >
                                 Make Head
                               </button>
@@ -494,31 +494,31 @@ export default function DepartmentDetailPage() {
               <Link
                 key={t.taluka}
                 href={`/officer/queue?dept=${encodeURIComponent(d.department_id)}`}
-                className="rounded-2xl border border-[#e3dcd0] bg-[#faf8f4] p-4 transition hover:border-[#cf6d39]"
+                className="rounded-2xl border border-[#e3dcd0] bg-[#f7f9fc] p-4 transition hover:border-[#5a8bd6]"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[#161614]">
-                    <MapPin className="h-3.5 w-3.5 text-[#cf6d39]" />
+                  <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[#14161a]">
+                    <MapPin className="h-3.5 w-3.5 text-[#5a8bd6]" />
                     {t.taluka}
                   </span>
-                  <span className="rounded-full bg-white px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#44403c] ring-1 ring-[#e3dcd0]">
+                  <span className="rounded-full bg-white px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#374151] ring-1 ring-[#e3dcd0]">
                     {t.total}
                   </span>
                 </div>
                 <div className="mt-3 grid grid-cols-3 gap-2 text-center text-[11px]">
                   <div className="rounded-lg bg-white p-2">
-                    <p className="font-mono font-bold text-[#b95c2b]">{t.active}</p>
-                    <p className="text-[10px] text-[#78716c]">Active</p>
+                    <p className="font-mono font-bold text-[#4273be]">{t.active}</p>
+                    <p className="text-[10px] text-[#6e7682]">Active</p>
                   </div>
                   <div className="rounded-lg bg-white p-2">
                     <p className="font-mono font-bold text-emerald-700">{t.resolved}</p>
-                    <p className="text-[10px] text-[#78716c]">Resolved</p>
+                    <p className="text-[10px] text-[#6e7682]">Resolved</p>
                   </div>
                   <div className="rounded-lg bg-white p-2">
-                    <p className={`font-mono font-bold ${t.overdue > 0 ? "text-rose-700" : "text-[#161614]"}`}>
+                    <p className={`font-mono font-bold ${t.overdue > 0 ? "text-rose-700" : "text-[#14161a]"}`}>
                       {t.overdue}
                     </p>
-                    <p className="text-[10px] text-[#78716c]">Overdue</p>
+                    <p className="text-[10px] text-[#6e7682]">Overdue</p>
                   </div>
                 </div>
               </Link>
@@ -528,24 +528,24 @@ export default function DepartmentDetailPage() {
 
         {d && tab === "analytics" && (
           <div className="grid gap-4 lg:grid-cols-2">
-            <div className="rounded-2xl border border-[#e3dcd0] bg-[#faf8f4] p-5">
-              <h2 className="text-sm font-bold text-[#161614]">Monthly Workload Trend</h2>
+            <div className="rounded-2xl border border-[#e3dcd0] bg-[#f7f9fc] p-5">
+              <h2 className="text-sm font-bold text-[#14161a]">Monthly Workload Trend</h2>
               {d.monthly_trends.length === 0 ? (
-                <p className="mt-4 text-xs text-[#78716c]">No monthly history yet.</p>
+                <p className="mt-4 text-xs text-[#6e7682]">No monthly history yet.</p>
               ) : (
                 <div className="mt-4 space-y-3">
                   {d.monthly_trends.map((m) => (
                     <div key={m.month} className="space-y-1 text-xs">
                       <div className="flex justify-between font-mono text-[11px]">
-                        <span className="font-semibold text-[#161614]">{m.month}</span>
-                        <span className="text-[#78716c]">
+                        <span className="font-semibold text-[#14161a]">{m.month}</span>
+                        <span className="text-[#6e7682]">
                           {m.assigned} assigned · {m.resolved} resolved
                         </span>
                       </div>
                       <div className="flex gap-1">
                         <div className="h-2 flex-1 overflow-hidden rounded-full bg-[#e6dfd4]">
                           <div
-                            className="h-full rounded-full bg-[#24221f]"
+                            className="h-full rounded-full bg-[#121316]"
                             style={{ width: `${Math.round((m.assigned / maxMonth) * 100)}%` }}
                           />
                         </div>
@@ -562,8 +562,8 @@ export default function DepartmentDetailPage() {
               )}
             </div>
 
-            <div className="rounded-2xl border border-[#e3dcd0] bg-[#faf8f4] p-5">
-              <h2 className="text-sm font-bold text-[#161614]">Status Breakdown</h2>
+            <div className="rounded-2xl border border-[#e3dcd0] bg-[#f7f9fc] p-5">
+              <h2 className="text-sm font-bold text-[#14161a]">Status Breakdown</h2>
               <dl className="mt-4 space-y-2.5 text-xs">
                 {[
                   { label: "Total Assigned", value: d.total_cases },
@@ -579,10 +579,10 @@ export default function DepartmentDetailPage() {
                 ].map((row) => (
                   <div
                     key={row.label}
-                    className="flex items-center justify-between border-b border-[#ece5d8] pb-2"
+                    className="flex items-center justify-between border-b border-[#edf1f7] pb-2"
                   >
-                    <dt className="text-[#57534e]">{row.label}</dt>
-                    <dd className="font-mono font-bold text-[#161614]">{row.value}</dd>
+                    <dt className="text-[#5f6773]">{row.label}</dt>
+                    <dd className="font-mono font-bold text-[#14161a]">{row.value}</dd>
                   </div>
                 ))}
               </dl>
@@ -596,9 +596,9 @@ export default function DepartmentDetailPage() {
               e.preventDefault();
               configMut.mutate();
             }}
-            className="space-y-4 rounded-2xl border border-[#e3dcd0] bg-[#faf8f4] p-6"
+            className="space-y-4 rounded-2xl border border-[#e3dcd0] bg-[#f7f9fc] p-6"
           >
-            <h2 className="text-sm font-bold text-[#161614]">Department Configuration</h2>
+            <h2 className="text-sm font-bold text-[#14161a]">Department Configuration</h2>
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[#3f3b36]">
@@ -609,7 +609,7 @@ export default function DepartmentDetailPage() {
                   disabled={!isAdmin}
                   value={cfgName}
                   onChange={(e) => setCfgName(e.target.value)}
-                  className="w-full rounded-xl border border-[#d6cfc2] bg-white px-3.5 py-2 text-xs text-[#161614] disabled:bg-[#f0ebe2]"
+                  className="w-full rounded-xl border border-[#e2e8f0] bg-white px-3.5 py-2 text-xs text-[#14161a] disabled:bg-[#eef2f7]"
                 />
               </div>
               <div>
@@ -620,7 +620,7 @@ export default function DepartmentDetailPage() {
                   suppressHydrationWarning
                   value={cfgEmail}
                   onChange={(e) => setCfgEmail(e.target.value)}
-                  className="w-full rounded-xl border border-[#d6cfc2] bg-white px-3.5 py-2 text-xs text-[#161614]"
+                  className="w-full rounded-xl border border-[#e2e8f0] bg-white px-3.5 py-2 text-xs text-[#14161a]"
                 />
               </div>
               <div>
@@ -631,7 +631,7 @@ export default function DepartmentDetailPage() {
                   suppressHydrationWarning
                   value={cfgChannel}
                   onChange={(e) => setCfgChannel(e.target.value)}
-                  className="w-full rounded-xl border border-[#d6cfc2] bg-white px-3.5 py-2 text-xs text-[#161614]"
+                  className="w-full rounded-xl border border-[#e2e8f0] bg-white px-3.5 py-2 text-xs text-[#14161a]"
                 />
               </div>
               <div>
@@ -643,7 +643,7 @@ export default function DepartmentDetailPage() {
                   disabled={!isAdmin}
                   value={cfgTalukas}
                   onChange={(e) => setCfgTalukas(e.target.value)}
-                  className="w-full rounded-xl border border-[#d6cfc2] bg-white px-3.5 py-2 text-xs text-[#161614] disabled:bg-[#f0ebe2]"
+                  className="w-full rounded-xl border border-[#e2e8f0] bg-white px-3.5 py-2 text-xs text-[#14161a] disabled:bg-[#eef2f7]"
                 />
               </div>
             </div>
@@ -656,7 +656,7 @@ export default function DepartmentDetailPage() {
                 rows={3}
                 value={cfgScope}
                 onChange={(e) => setCfgScope(e.target.value)}
-                className="w-full rounded-xl border border-[#d6cfc2] bg-white px-3.5 py-2 text-xs text-[#161614]"
+                className="w-full rounded-xl border border-[#e2e8f0] bg-white px-3.5 py-2 text-xs text-[#14161a]"
               />
             </div>
             <div>
@@ -668,7 +668,7 @@ export default function DepartmentDetailPage() {
                 rows={2}
                 value={cfgNotes}
                 onChange={(e) => setCfgNotes(e.target.value)}
-                className="w-full rounded-xl border border-[#d6cfc2] bg-white px-3.5 py-2 text-xs text-[#161614]"
+                className="w-full rounded-xl border border-[#e2e8f0] bg-white px-3.5 py-2 text-xs text-[#14161a]"
               />
             </div>
             <div className="flex justify-end">
@@ -676,7 +676,7 @@ export default function DepartmentDetailPage() {
                 suppressHydrationWarning
                 type="submit"
                 disabled={configMut.isPending}
-                className="rounded-full bg-[#24221f] px-5 py-2 text-xs font-semibold text-white transition hover:bg-[#cf6d39] disabled:opacity-50"
+                className="rounded-full bg-[#121316] px-5 py-2 text-xs font-semibold text-white transition hover:bg-[#5a8bd6] disabled:opacity-50"
               >
                 {configMut.isPending ? "Saving..." : "Save Configuration"}
               </button>

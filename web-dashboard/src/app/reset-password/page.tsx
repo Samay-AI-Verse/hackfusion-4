@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -36,15 +36,15 @@ export default function ResetPasswordPage() {
   };
 
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-[#f3efe8] px-4 py-10">
-      <section className="w-full max-w-md rounded-2xl border border-[#e0d9cc] bg-[#faf8f4] p-6 shadow-sm sm:p-8">
-        <h1 className="text-2xl font-bold tracking-tight text-[#161614]">Choose a new password</h1>
+    <main className="flex min-h-dvh items-center justify-center bg-[#f4f6f9] px-4 py-10">
+      <section className="w-full max-w-md rounded-2xl border border-[#edf1f7] bg-[#f7f9fc] p-6 shadow-sm sm:p-8">
+        <h1 className="text-2xl font-bold tracking-tight text-[#14161a]">Choose a new password</h1>
         {!token ? (
           <div className="mt-4">
             <p role="alert" className="text-sm leading-relaxed text-rose-800">
               This password reset link is missing or invalid. Request a new link to continue.
             </p>
-            <Link href="/forgot-password" className="mt-4 inline-block text-sm font-medium text-[#b95c2b] hover:underline">
+            <Link href="/forgot-password" className="mt-4 inline-block text-sm font-medium text-[#4273be] hover:underline">
               Request another link
             </Link>
           </div>
@@ -72,7 +72,7 @@ export default function ResetPasswordPage() {
                   required
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
-                  className="w-full rounded-xl border border-[#ddd6ca] bg-white px-3.5 py-2.5 text-sm text-[#161614] focus:border-[#cf6d39] focus:outline-none focus:ring-4 focus:ring-[#cf6d39]/10"
+                  className="w-full rounded-xl border border-[#e2e8f0] bg-white px-3.5 py-2.5 text-sm text-[#14161a] focus:border-[#5a8bd6] focus:outline-none focus:ring-4 focus:ring-[#5a8bd6]/10"
                 />
               </div>
               <div>
@@ -88,13 +88,13 @@ export default function ResetPasswordPage() {
                   required
                   value={confirmPassword}
                   onChange={(event) => setConfirmPassword(event.target.value)}
-                  className="w-full rounded-xl border border-[#ddd6ca] bg-white px-3.5 py-2.5 text-sm text-[#161614] focus:border-[#cf6d39] focus:outline-none focus:ring-4 focus:ring-[#cf6d39]/10"
+                  className="w-full rounded-xl border border-[#e2e8f0] bg-white px-3.5 py-2.5 text-sm text-[#14161a] focus:border-[#5a8bd6] focus:outline-none focus:ring-4 focus:ring-[#5a8bd6]/10"
                 />
               </div>
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full rounded-xl bg-[#23211e] py-2.5 text-sm font-semibold text-white transition hover:bg-[#3a3631] disabled:opacity-60"
+                className="w-full rounded-xl bg-[#121316] py-2.5 text-sm font-semibold text-white transition hover:bg-[#3a3631] disabled:opacity-60"
               >
                 {submitting ? "Updating..." : "Reset password"}
               </button>

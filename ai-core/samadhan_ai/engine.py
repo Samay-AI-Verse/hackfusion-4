@@ -117,6 +117,7 @@ class SamadhanAIEngine:
         priority: str = "MEDIUM",
         status: str = "",
         identity_hiding: bool = False,
+        language: str = "en",
     ) -> tuple[str, str]:
         return generate_executive_case_summary(
             self.settings,
@@ -130,6 +131,7 @@ class SamadhanAIEngine:
             priority=priority,
             status=status,
             identity_hiding=identity_hiding,
+            language=language,
         )
 
     def _build_run_config(self, thread_id: str, tracking_code: str, sensitive: bool = False) -> tuple[dict[str, Any], Any | None]:

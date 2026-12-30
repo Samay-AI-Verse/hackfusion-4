@@ -47,7 +47,7 @@ function GoogleIcon({ className = "h-4 w-4" }: { className?: string }) {
 }
 
 const INPUT_BASE =
-  "w-full rounded-xl border border-[#ddd6ca] bg-[#faf8f4] px-3.5 py-2.5 text-sm text-[#161614] placeholder:text-[#9a9387] transition-all focus:border-[#cf6d39] focus:bg-white focus:outline-none focus:ring-4 focus:ring-[#cf6d39]/10";
+  "w-full rounded-xl border border-[#e2e8f0] bg-[#f7f9fc] px-3.5 py-2.5 text-sm text-[#14161a] placeholder:text-[#9aa2ae] transition-all focus:border-[#5a8bd6] focus:bg-white focus:outline-none focus:ring-4 focus:ring-[#5a8bd6]/10";
 
 const ORG_INPUT_BASE =
   "w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 transition-all focus:border-slate-900 focus:bg-white focus:outline-none focus:ring-4 focus:ring-slate-900/10";
@@ -260,7 +260,7 @@ export function AuthPortal() {
   };
 
   return (
-    <div className="flex min-h-dvh w-full flex-col bg-[#f3efe8] lg:h-dvh lg:flex-row lg:overflow-hidden">
+    <div className="flex min-h-dvh w-full flex-col bg-[#f4f6f9] lg:h-dvh lg:flex-row lg:overflow-hidden">
       {/* LEFT VISUAL PANEL — clean responsive rounded card */}
       <aside className="hidden lg:flex lg:w-[44%] xl:w-[42%] lg:shrink-0 lg:p-4 lg:pr-0">
         <div className="relative h-full w-full overflow-hidden rounded-3xl bg-[#16202a] shadow-[0_20px_50px_-20px_rgba(15,23,42,0.35)]">
@@ -273,11 +273,13 @@ export function AuthPortal() {
 
           {/* Top brand mark */}
           <div className="absolute left-6 top-6 flex items-center gap-2.5 xl:left-7 xl:top-7">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/20 bg-white/10 text-white backdrop-blur-md">
-              <ShieldCheck className="h-4.5 w-4.5" />
-            </span>
+            <img
+              src="/brand/jansparsh-logo.jpg"
+              alt="JanSparsh"
+              className="h-9 w-9 rounded-xl object-cover shadow-md"
+            />
             <span className="text-[15px] font-semibold tracking-tight text-white">
-              SamadhanSetu
+              JanSparsh
             </span>
           </div>
 
@@ -303,8 +305,8 @@ export function AuthPortal() {
         </div>
       </aside>
 
-      {/* RIGHT PANEL — seamless on #f3efe8 background (no white box) */}
-      <main className="no-scrollbar relative flex min-h-dvh flex-1 flex-col justify-center bg-[#f3efe8] px-6 py-16 sm:px-10 lg:min-h-0 lg:h-full lg:justify-start lg:overflow-y-auto lg:px-14 lg:py-8 xl:px-20">
+      {/* RIGHT PANEL — seamless on #f4f6f9 background (no white box) */}
+      <main className="no-scrollbar relative flex min-h-dvh flex-1 flex-col justify-center bg-[#f4f6f9] px-6 py-16 sm:px-10 lg:min-h-0 lg:h-full lg:justify-start lg:overflow-y-auto lg:px-14 lg:py-8 xl:px-20">
         {/* Top-right Admin button */}
         <div className="absolute right-5 top-5 z-10 sm:right-8 sm:top-6">
           {adminMode ? (
@@ -316,7 +318,7 @@ export function AuthPortal() {
                 setError(null);
                 setNotice(null);
               }}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#d6cec0] bg-[#faf8f4] px-3.5 py-1.5 text-xs font-medium text-[#3b3732] transition hover:border-[#b9b0a1] hover:bg-white hover:text-[#161614]"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#d6cec0] bg-[#f7f9fc] px-3.5 py-1.5 text-xs font-medium text-[#3b3732] transition hover:border-[#b9b0a1] hover:bg-white hover:text-[#14161a]"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               User login
@@ -331,7 +333,7 @@ export function AuthPortal() {
                 setNotice(null);
                 setPassword("");
               }}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#d6cec0] bg-[#faf8f4] px-3.5 py-1.5 text-xs font-semibold text-[#292524] transition hover:border-[#b9b0a1] hover:bg-white hover:text-[#161614]"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#d6cec0] bg-[#f7f9fc] px-3.5 py-1.5 text-xs font-semibold text-[#1f2937] transition hover:border-[#b9b0a1] hover:bg-white hover:text-[#14161a]"
             >
               <Lock className="h-3.5 w-3.5 text-[#6b655c]" />
               Admin
@@ -342,22 +344,24 @@ export function AuthPortal() {
         <div className="mx-auto my-auto w-full max-w-[390px]">
           {/* Mobile brand mark */}
           <div className="mb-7 flex items-center gap-2.5 lg:hidden">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#23211e] text-white">
-              <ShieldCheck className="h-4 w-4" />
-            </span>
-            <span className="text-base font-bold tracking-tight text-[#161614]">
-              SamadhanSetu
+            <img
+              src="/brand/jansparsh-logo.jpg"
+              alt="JanSparsh"
+              className="h-9 w-9 rounded-xl object-cover"
+            />
+            <span className="text-base font-bold tracking-tight text-[#14161a]">
+              JanSparsh
             </span>
           </div>
 
           {adminMode ? (
             <div>
-              <div className="mb-3 inline-flex items-center gap-1.5 rounded-full bg-[#e8e1d5] px-3 py-1 text-[11px] font-semibold text-[#3f3b36]">
+              <div className="mb-3 inline-flex items-center gap-1.5 rounded-full bg-[#edf1f7] px-3 py-1 text-[11px] font-semibold text-[#3f3b36]">
                 <Lock className="h-3 w-3" />
                 Restricted Admin Access
               </div>
 
-              <h1 className="text-[28px] font-bold tracking-tight text-[#161614]">
+              <h1 className="text-[28px] font-bold tracking-tight text-[#14161a]">
                 Admin Sign In
               </h1>
               <p className="mt-1.5 text-sm text-[#6b655c]">
@@ -376,7 +380,7 @@ export function AuthPortal() {
                       type="button"
                       disabled={submitting}
                       onClick={handleSwitchToCitizen}
-                      className="mt-2.5 inline-flex items-center rounded-lg border border-[#23211e]/20 bg-white px-3 py-1.5 text-[11px] font-semibold text-[#23211e] transition hover:bg-[#faf8f4] disabled:opacity-60"
+                      className="mt-2.5 inline-flex items-center rounded-lg border border-[#121316]/20 bg-white px-3 py-1.5 text-[11px] font-semibold text-[#121316] transition hover:bg-[#f7f9fc] disabled:opacity-60"
                     >
                       Cancel request &amp; continue as Citizen
                     </button>
@@ -451,7 +455,7 @@ export function AuthPortal() {
             </div>
           ) : (
             <div>
-              <h1 className="text-[28px] font-bold tracking-tight text-[#161614] sm:text-[32px]">
+              <h1 className="text-[28px] font-bold tracking-tight text-[#14161a] sm:text-[32px]">
                 Welcome back
               </h1>
               <p className="mt-1.5 text-sm text-[#6b655c]">
@@ -464,7 +468,7 @@ export function AuthPortal() {
                   <div>
                     <span>{notice}</span>
                     {hasPendingGoogleRegistration && (
-                      <Link href="/register?source=google" className="ml-1 font-semibold text-[#b95c2b] hover:underline">
+                      <Link href="/register?source=google" className="ml-1 font-semibold text-[#4273be] hover:underline">
                         Continue setup
                       </Link>
                     )}
@@ -484,7 +488,7 @@ export function AuthPortal() {
                       type="button"
                       disabled={submitting}
                       onClick={handleSwitchToCitizen}
-                      className="mt-2.5 inline-flex items-center rounded-lg border border-[#23211e]/20 bg-white px-3 py-1.5 text-[11px] font-semibold text-[#23211e] transition hover:bg-[#faf8f4] disabled:opacity-60"
+                      className="mt-2.5 inline-flex items-center rounded-lg border border-[#121316]/20 bg-white px-3 py-1.5 text-[11px] font-semibold text-[#121316] transition hover:bg-[#f7f9fc] disabled:opacity-60"
                     >
                       Cancel request &amp; continue as Citizen
                     </button>
@@ -529,7 +533,7 @@ export function AuthPortal() {
                       type="button"
                       onClick={() => setShowPassword((prev) => !prev)}
                       aria-label={showPassword ? "Hide password" : "Show password"}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-[#9a9387] hover:text-[#3f3b36]"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-[#9aa2ae] hover:text-[#3f3b36]"
                     >
                       {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                     </button>
@@ -539,7 +543,7 @@ export function AuthPortal() {
                       suppressHydrationWarning
                       type="button"
                       onClick={() => router.push("/forgot-password")}
-                      className="text-xs font-medium text-[#8a8275] hover:text-[#b95c2b] hover:underline"
+                      className="text-xs font-medium text-[#8a8275] hover:text-[#4273be] hover:underline"
                     >
                       Forgot password?
                     </button>
@@ -550,7 +554,7 @@ export function AuthPortal() {
                   suppressHydrationWarning
                   type="submit"
                   disabled={submitting}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#23211e] py-2.5 text-sm font-semibold text-white transition-all hover:bg-[#3a3631] active:scale-[0.99] disabled:opacity-60"
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#121316] py-2.5 text-sm font-semibold text-white transition-all hover:bg-[#3a3631] active:scale-[0.99] disabled:opacity-60"
                 >
                   {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
                   {submitting ? "Signing in..." : "Sign in"}
@@ -559,7 +563,7 @@ export function AuthPortal() {
 
               <div className="my-5 flex items-center gap-3">
                 <div className="h-px flex-1 bg-[#ded6c8]" />
-                <span className="text-[11px] font-medium uppercase tracking-wider text-[#9a9387]">
+                <span className="text-[11px] font-medium uppercase tracking-wider text-[#9aa2ae]">
                   Or
                 </span>
                 <div className="h-px flex-1 bg-[#ded6c8]" />
@@ -570,7 +574,7 @@ export function AuthPortal() {
                 type="button"
                 onClick={handleGoogleLogin}
                 disabled={submitting}
-                className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-[#d6cec0] bg-[#faf8f4] py-2.5 text-sm font-medium text-[#292524] transition-all hover:border-[#cf6d39]/60 hover:bg-white active:scale-[0.99] disabled:opacity-60"
+                className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-[#d6cec0] bg-[#f7f9fc] py-2.5 text-sm font-medium text-[#1f2937] transition-all hover:border-[#5a8bd6]/60 hover:bg-white active:scale-[0.99] disabled:opacity-60"
               >
                 {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <GoogleIcon />}
                 Continue with Google
@@ -578,7 +582,7 @@ export function AuthPortal() {
 
               <p className="mt-5 text-center text-xs text-[#8a8275]">
                 New here?{" "}
-                <Link href="/register" className="font-semibold text-[#b95c2b] hover:underline">
+                <Link href="/register" className="font-semibold text-[#4273be] hover:underline">
                   Create an account
                 </Link>
                 {" "}or continue with Google.

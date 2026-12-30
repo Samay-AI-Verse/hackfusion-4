@@ -1,6 +1,6 @@
-export const UI_STRINGS = {
+﻿export const UI_STRINGS = {
   en: {
-    brand: "SamadhanSetu",
+    brand: "JanSparsh",
     tagline: "Intelligent District Grievance Redressal",
     submitTitle: "Submit a Grievance",
     submitSubtitle: "Speak or type in Marathi, Hindi, or English. Review the AI-extracted draft before submitting.",

@@ -8,7 +8,7 @@ import uuid
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from starlette.concurrency import run_in_threadpool
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
@@ -144,8 +144,22 @@ def get_attachment(
     attachment_id: uuid.UUID,
     db: Session = Depends(get_db),
     actor: AuthenticatedUser = Depends(get_current_user),
-) -> FileResponse:
+):
     att = grievance_service.get_attachment_for_actor(db, attachment_id, actor)
+    if att.storage_path.startswith("r2://"):
+        from app.services import storage_service
+
+        raw = storage_service.read_evidence_bytes(att.storage_path)
+        if raw is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Attachment file missing on R2 storage.",
+            )
+        return Response(
+            content=raw,
+            media_type=att.content_type,
+            headers={"Content-Disposition": f'inline; filename="{att.filename}"'},
+        )
     return FileResponse(path=att.storage_path, media_type=att.content_type, filename=att.filename)
 
 
@@ -260,6 +274,7 @@ def get_detail(
 async def generate_summary(
     grievance_id: uuid.UUID,
     force: bool = Query(default=False),
+    lang: str = Query(default="en", pattern="^(en|hi|mr)$"),
     db: Session = Depends(get_db),
     actor: AuthenticatedUser = Depends(require_roles("DEPARTMENT", "OFFICER", "ADMIN")),
     settings: BackendSettings = Depends(get_settings),
@@ -271,6 +286,7 @@ async def generate_summary(
         actor,
         settings,
         force,
+        lang,
     )
 
 
